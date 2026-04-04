@@ -1,4 +1,5 @@
 import Electrobun, { BrowserWindow, Tray, Utils, Updater } from 'electrobun/bun';
+import { loadCatalogIntoMemory } from './cities-catalog.js';
 import { handleSocketAlertDispatch } from './alert-window';
 import { rpc } from './ipc';
 import { setSocketAlertHandler, startSocket, stopSocket } from './socket';
@@ -94,6 +95,10 @@ try {
   if (key) {
     console.log('[startup] Found stored API key — resuming socket connection.');
     startSocket(key);
+    const n = await loadCatalogIntoMemory();
+    if (n > 0) {
+      console.log(`[startup] Loaded ${n} cities from local catalog.`);
+    }
   }
 } catch {
   console.log('[startup] No stored API key found.');

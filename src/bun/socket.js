@@ -25,7 +25,7 @@ export function startSocket(apiKey) {
     return;
   }
 
-  socket = io('https://redalert.orielhaim.com/test', {
+  socket = io('https://redalert.orielhaim.com/', {
     auth: { apiKey },
     reconnectionAttempts: Infinity,
     reconnectionDelay: 2_000,

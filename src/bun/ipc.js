@@ -1,9 +1,20 @@
 import { BrowserView } from 'electrobun/bun';
 import { verifyKey, setApiKey, getApiKey } from './api';
+import {
+  catalogFileExists,
+  getAllCityNames,
+  getCitiesCatalogStatus,
+  syncCitiesCatalog,
+} from './cities-catalog.js';
+import { refreshAlertPanelAfterPrefsChange } from './alert-window.js';
+import {
+  readPreferences,
+  writePreferences,
+} from './notification-preferences.js';
 import { startSocket } from './socket';
 
 export const rpc = BrowserView.defineRPC({
-  maxRequestTime: 15_000,
+  maxRequestTime: 300_000,
   handlers: {
     requests: {
       verifyAndSaveApiKey: async ({ key }) => {
@@ -26,6 +37,44 @@ export const rpc = BrowserView.defineRPC({
 
       hasApiKey: async () => {
         return !!(await getApiKey());
+      },
+
+      getCitiesCatalogStatus: async () => {
+        return getCitiesCatalogStatus();
+      },
+
+      catalogFileExists: async () => {
+        return { exists: await catalogFileExists() };
+      },
+
+      syncCitiesCatalog: async () => {
+        const key = await getApiKey();
+        if (!key) {
+          return { ok: false, error: 'Not signed in.' };
+        }
+        return syncCitiesCatalog(key);
+      },
+
+      getCityPickerNames: async () => {
+        return { names: getAllCityNames() };
+      },
+
+      getNotificationPreferences: async () => {
+        return readPreferences();
+      },
+
+      setNotificationPreferences: async (prefs) => {
+        if (!prefs || typeof prefs !== 'object') {
+          return { ok: false, error: 'Invalid preferences.' };
+        }
+        await writePreferences({
+          selectedCities: Array.isArray(prefs.selectedCities)
+            ? prefs.selectedCities
+            : [],
+          countdownEnabled: prefs.countdownEnabled !== false,
+        });
+        await refreshAlertPanelAfterPrefsChange();
+        return { ok: true };
       },
     },
     messages: {},
