@@ -1,443 +1,318 @@
 import { BrowserView, BrowserWindow, Screen, Updater } from 'electrobun/bun';
-import { getCountdownForCityName } from './cities-catalog.js';
-import {
-	filterCitiesByPreferences,
-	readPreferences,
-} from './notification-preferences.js';
-
-/** @type {{ selectedCities: string[]; countdownEnabled: boolean }} */
-let lastPrefs = {
-	selectedCities: [],
-	countdownEnabled: true,
-};
-
-async function loadPrefs() {
-	lastPrefs = await readPreferences();
-}
-
-export async function refreshAlertPanelAfterPrefsChange() {
-	await loadPrefs();
-	if (alertWin && domReady) {
-		syncToWebview();
-		resizeToContent();
-	}
-}
+import { getCountdown } from './cities-catalog.js';
+import { filterCities, readPreferences } from './preferences.js';
 
 const DEV_SERVER_PORT = 5173;
 const DEV_SERVER_ORIGIN = `http://localhost:${DEV_SERVER_PORT}`;
 const PANEL_WIDTH = 384;
 const MARGIN = 16;
-const PANEL_MAX_HEIGHT = 720;
-const ENDING_MS = 30_000;
+const MAX_HEIGHT = 720;
+const ENDING_TTL = 30_000;
 
-let alertWin = null;
-let domReady = false;
-/** @type {ReturnType<typeof createInitialState>} */
-let state = createInitialState();
-/** @type {ReturnType<typeof setInterval> | null} */
-let tickHandle = null;
+let prefs = { notifications: { selectedCities: [], countdownEnabled: true } };
+let win = null;
+let ready = false;
+let state = freshState();
+let ticker = null;
 
-function createInitialState() {
-	return {
-		newsFlash: { title: '', instructions: '', cities: /** @type {string[]} */ ([]) },
-		/** @type {Record<string, { title: string; instructions: string; cities: Record<string, { remainingSeconds: number; expired: boolean }> }>} */
-		byType: {},
-		ending: {
-			title: '',
-			instructions: '',
-			cities: /** @type {Array<{ name: string; removeAt: number }>} */ ([]),
-		},
-	};
+function freshState() {
+  return {
+    newsFlash: { title: '', instructions: '', cities: [] },
+    typed: {}, // keyed by type: { title, instructions, cities: { [name]: { remaining, expired } } }
+    ending: { title: '', instructions: '', cities: [] }, // [{ name, removeAt }]
+  };
 }
 
-function resetState() {
-	state = createInitialState();
+function hasContent() {
+  if (state.newsFlash.cities.length > 0) return true;
+  if (state.ending.cities.length > 0) return true;
+  for (const bucket of Object.values(state.typed)) {
+    if (Object.keys(bucket.cities).length > 0) return true;
+  }
+  return false;
 }
 
-export const alertPanelRpc = BrowserView.defineRPC({
-	maxRequestTime: 5000,
-	handlers: {
-		requests: {
-			dismissAlert: () => {
-				resetState();
-				stopTicker();
-				if (alertWin) {
-					alertWin.close();
-				}
-				return { ok: true };
-			},
-		},
-		messages: {},
-	},
-});
-
-function normalizeCities(raw) {
-	if (!Array.isArray(raw)) return [];
-	const out = [];
-	const seen = new Set();
-	for (const c of raw) {
-		if (typeof c !== 'string') continue;
-		const t = c.trim();
-		if (!t || seen.has(t)) continue;
-		seen.add(t);
-		out.push(t);
-	}
-	return out;
+function uniqueStrings(arr) {
+  if (!Array.isArray(arr)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of arr) {
+    if (typeof item !== 'string') continue;
+    const t = item.trim();
+    if (t && !seen.has(t)) {
+      seen.add(t);
+      out.push(t);
+    }
+  }
+  return out;
 }
 
-function normalizeTypeKey(type) {
-	if (typeof type !== 'string' || !type.trim()) return 'unknown';
-	return type.trim().toLowerCase();
+function typeKey(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return 'unknown';
+  return raw.trim().toLowerCase();
 }
 
-function isNewsFlashType(typeKey) {
-	return typeKey === 'newsflash';
+function removeFromNewsFlash(city) {
+  state.newsFlash.cities = state.newsFlash.cities.filter((c) => c !== city);
 }
 
-function removeCityFromNewsFlash(city) {
-	state.newsFlash.cities = state.newsFlash.cities.filter((c) => c !== city);
+function removeFromAllActive(city) {
+  removeFromNewsFlash(city);
+  for (const [key, bucket] of Object.entries(state.typed)) {
+    delete bucket.cities[city];
+    if (Object.keys(bucket.cities).length === 0) delete state.typed[key];
+  }
 }
 
-function removeCityFromAllNonEndingBuckets(city) {
-	removeCityFromNewsFlash(city);
-	for (const key of Object.keys(state.byType)) {
-		const bucket = state.byType[key];
-		if (bucket.cities[city]) {
-			delete bucket.cities[city];
-		}
-		if (Object.keys(bucket.cities).length === 0) {
-			delete state.byType[key];
-		}
-	}
+function ensureBucket(type, alert) {
+  if (!state.typed[type]) {
+    state.typed[type] = { title: '', instructions: '', cities: {} };
+  }
+  const b = state.typed[type];
+  if (alert.title?.trim()) b.title = alert.title;
+  if (typeof alert.instructions === 'string') b.instructions = alert.instructions;
+  return b;
 }
 
-function mergeNewsFlash(alert, cities) {
-	if (cities.length === 0) return;
-	for (const c of cities) {
-		if (!state.newsFlash.cities.includes(c)) {
-			state.newsFlash.cities.push(c);
-		}
-	}
-	if (typeof alert.title === 'string' && alert.title.trim()) {
-		state.newsFlash.title = alert.title;
-	}
-	if (typeof alert.instructions === 'string') {
-		state.newsFlash.instructions = alert.instructions;
-	}
+function mergeAlert(alert) {
+  const type = typeKey(alert.type ?? '');
+  const cities = filterCities(uniqueStrings(alert.cities), prefs.notifications);
+  if (cities.length === 0) return;
+
+  if (type === 'newsflash') {
+    for (const c of cities) {
+      if (!state.newsFlash.cities.includes(c)) state.newsFlash.cities.push(c);
+    }
+    if (alert.title?.trim()) state.newsFlash.title = alert.title;
+    if (typeof alert.instructions === 'string') state.newsFlash.instructions = alert.instructions;
+    return;
+  }
+
+  const bucket = ensureBucket(type, alert);
+  const countdown = prefs.notifications.countdownEnabled;
+  for (const city of cities) {
+    removeFromNewsFlash(city);
+    const raw = countdown ? getCountdown(city) : null;
+    const initial = typeof raw === 'number' && raw > 0 ? Math.floor(raw) : 0;
+    bucket.cities[city] = { remaining: initial, expired: initial <= 0 };
+  }
 }
 
-function ensureTypeBucket(typeKey, alert) {
-	if (!state.byType[typeKey]) {
-		state.byType[typeKey] = {
-			title: '',
-			instructions: '',
-			cities: {},
-		};
-	}
-	const b = state.byType[typeKey];
-	if (typeof alert.title === 'string' && alert.title.trim()) {
-		b.title = alert.title;
-	}
-	if (typeof alert.instructions === 'string') {
-		b.instructions = alert.instructions;
-	}
-	return b;
-}
+function mergeEnd(alert) {
+  const cities = filterCities(uniqueStrings(alert.cities), prefs.notifications);
+  const removeAt = Date.now() + ENDING_TTL;
 
-function addCityToType(typeKey, alert, cityName) {
-	const bucket = ensureTypeBucket(typeKey, alert);
-	if (!lastPrefs.countdownEnabled) {
-		bucket.cities[cityName] = {
-			remainingSeconds: 0,
-			expired: false,
-		};
-		return;
-	}
-	const raw = getCountdownForCityName(cityName);
-	const initial = typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : 0;
-	bucket.cities[cityName] = {
-		remainingSeconds: initial,
-		expired: initial <= 0,
-	};
-}
+  if (alert.title?.trim()) state.ending.title = alert.title;
+  if (typeof alert.instructions === 'string') state.ending.instructions = alert.instructions;
 
-function applyNonNewsFlashAlert(typeKey, alert, cities) {
-	for (const c of cities) {
-		removeCityFromNewsFlash(c);
-		if (state.byType[typeKey]?.cities[c]) {
-			delete state.byType[typeKey].cities[c];
-		}
-		addCityToType(typeKey, alert, c);
-	}
-}
-
-/**
- * @param {Record<string, unknown>} alert
- */
-function applyIncomingAlert(alert) {
-	const typeKey = normalizeTypeKey(
-		typeof alert.type === 'string' ? alert.type : '',
-	);
-	const cities = filterCitiesByPreferences(
-		normalizeCities(alert.cities),
-		lastPrefs,
-	);
-
-	if (isNewsFlashType(typeKey)) {
-		mergeNewsFlash(alert, cities);
-		return;
-	}
-
-	applyNonNewsFlashAlert(typeKey, alert, cities);
-}
-
-/**
- * @param {Record<string, unknown>} alert
- */
-function applyEndAlert(alert) {
-	const cities = filterCitiesByPreferences(
-		normalizeCities(alert.cities),
-		lastPrefs,
-	);
-	const removeAt = Date.now() + ENDING_MS;
-	if (typeof alert.title === 'string') {
-		state.ending.title = alert.title;
-	}
-	if (typeof alert.instructions === 'string') {
-		state.ending.instructions = alert.instructions;
-	}
-
-	for (const c of cities) {
-		removeCityFromAllNonEndingBuckets(c);
-		state.ending.cities = state.ending.cities.filter((x) => x.name !== c);
-		state.ending.cities.push({ name: c, removeAt });
-	}
-}
-
-function hasActiveContent() {
-	if (state.newsFlash.cities.length > 0) return true;
-	for (const k of Object.keys(state.byType)) {
-		if (Object.keys(state.byType[k].cities).length > 0) return true;
-	}
-	if (state.ending.cities.length > 0) return true;
-	return false;
+  for (const city of cities) {
+    removeFromAllActive(city);
+    state.ending.cities = state.ending.cities.filter((c) => c.name !== city);
+    state.ending.cities.push({ name: city, removeAt });
+  }
 }
 
 function tick() {
-	const now = Date.now();
-	if (lastPrefs.countdownEnabled) {
-		for (const typeKey of Object.keys(state.byType)) {
-			const bucket = state.byType[typeKey];
-			for (const cityName of Object.keys(bucket.cities)) {
-				const st = bucket.cities[cityName];
-				if (!st.expired && st.remainingSeconds > 0) {
-					st.remainingSeconds -= 1;
-					if (st.remainingSeconds <= 0) {
-						st.remainingSeconds = 0;
-						st.expired = true;
-					}
-				}
-			}
-		}
-	}
-	state.ending.cities = state.ending.cities.filter((c) => now < c.removeAt);
+  const now = Date.now();
+
+  if (prefs.notifications.countdownEnabled) {
+    for (const bucket of Object.values(state.typed)) {
+      for (const entry of Object.values(bucket.cities)) {
+        if (!entry.expired && entry.remaining > 0) {
+          entry.remaining -= 1;
+          if (entry.remaining <= 0) {
+            entry.remaining = 0;
+            entry.expired = true;
+          }
+        }
+      }
+    }
+  }
+
+  state.ending.cities = state.ending.cities.filter((c) => now < c.removeAt);
 }
 
-function buildSnapshot() {
-	const newsFlash =
-		state.newsFlash.cities.length > 0
-			? {
-					title: state.newsFlash.title,
-					instructions: state.newsFlash.instructions,
-					cities: [...state.newsFlash.cities],
-				}
-			: null;
+function snapshot() {
+  const newsFlash = state.newsFlash.cities.length > 0
+    ? { title: state.newsFlash.title, instructions: state.newsFlash.instructions, cities: [...state.newsFlash.cities] }
+    : null;
 
-	const alerts = Object.entries(state.byType)
-		.filter(([, v]) => Object.keys(v.cities).length > 0)
-		.map(([typeKey, v]) => ({
-			type: typeKey,
-			title: v.title,
-			instructions: v.instructions,
-			cities: Object.entries(v.cities).map(([name, st]) => ({
-				name,
-				remainingSeconds: st.remainingSeconds,
-				expired: st.expired,
-			})),
-		}));
+  const alerts = Object.entries(state.typed)
+    .filter(([, b]) => Object.keys(b.cities).length > 0)
+    .map(([type, b]) => ({
+      type,
+      title: b.title,
+      instructions: b.instructions,
+      cities: Object.entries(b.cities).map(([name, s]) => ({
+        name,
+        remaining: s.remaining,
+        expired: s.expired,
+      })),
+    }));
 
-	const ending =
-		state.ending.cities.length > 0
-			? {
-					title: state.ending.title,
-					instructions: state.ending.instructions,
-					cities: state.ending.cities.map((c) => ({
-						name: c.name,
-						removeAt: c.removeAt,
-					})),
-				}
-			: null;
+  const ending = state.ending.cities.length > 0
+    ? { title: state.ending.title, instructions: state.ending.instructions, cities: state.ending.cities.map((c) => ({ name: c.name, removeAt: c.removeAt })) }
+    : null;
 
-	return {
-		newsFlash,
-		alerts,
-		ending,
-		countdownEnabled: lastPrefs.countdownEnabled,
-	};
+  return { newsFlash, alerts, ending, countdownEnabled: prefs.notifications.countdownEnabled };
 }
 
-function contentHeightEstimate() {
-	const snap = buildSnapshot();
-	let rows = 0;
-	if (snap.newsFlash) rows += 2 + snap.newsFlash.cities.length;
-	for (const a of snap.alerts) {
-		rows += 2 + a.cities.length;
-	}
-	if (snap.ending) rows += 2 + snap.ending.cities.length;
-	if (rows === 0) return 160;
-	return Math.min(720, 140 + rows * 36);
-}
-
-async function getAlertPanelUrl() {
-	const channel = await Updater.localInfo.channel();
-	if (channel === 'dev') {
-		try {
-			await fetch(`${DEV_SERVER_ORIGIN}/alertpanel.html`, { method: 'HEAD' });
-			return `${DEV_SERVER_ORIGIN}/alertpanel.html`;
-		} catch {
-			// fall through to bundled view
-		}
-	}
-	return 'views://mainview/alertpanel.html';
+function estimateHeight() {
+  const snap = snapshot();
+  let rows = 0;
+  if (snap.newsFlash) rows += 2 + snap.newsFlash.cities.length;
+  for (const a of snap.alerts) rows += 2 + a.cities.length;
+  if (snap.ending) rows += 2 + snap.ending.cities.length;
+  return rows === 0 ? 160 : Math.min(MAX_HEIGHT, 140 + rows * 36);
 }
 
 function computeFrame(height) {
-	const primary = Screen.getPrimaryDisplay();
-	const { workArea } = primary;
-	const maxH = Math.min(
-		PANEL_MAX_HEIGHT,
-		Math.max(180, workArea.height - MARGIN * 2),
-	);
-	const h = Math.min(Math.max(height, 160), maxH);
-	const x = workArea.x + workArea.width - PANEL_WIDTH - MARGIN;
-	const y = workArea.y + MARGIN;
-	return { x, y, width: PANEL_WIDTH, height: h };
+  const { workArea } = Screen.getPrimaryDisplay();
+  const maxH = Math.min(MAX_HEIGHT, Math.max(180, workArea.height - MARGIN * 2));
+  const h = Math.min(Math.max(height, 160), maxH);
+  return {
+    x: workArea.x + workArea.width - PANEL_WIDTH - MARGIN,
+    y: workArea.y + MARGIN,
+    width: PANEL_WIDTH,
+    height: h,
+  };
 }
 
-function resizeToContent() {
-	if (!alertWin) return;
-	const { x, y, width, height } = computeFrame(contentHeightEstimate());
-	alertWin.setFrame(x, y, width, height);
+function resize() {
+  if (!win) return;
+  const { x, y, width, height } = computeFrame(estimateHeight());
+  win.setFrame(x, y, width, height);
 }
 
-function syncToWebview() {
-	if (!alertWin || !domReady) return;
-	try {
-		alertWin.webview.rpc.send.syncAlertState({ state: buildSnapshot() });
-	} catch (err) {
-		console.error('[alert-window] syncAlertState failed:', err);
-	}
+function sync() {
+  if (!win || !ready) return;
+  try {
+    win.webview.rpc.send.syncState({ state: snapshot() });
+  } catch (err) {
+    console.error('[alert-window] Sync failed:', err);
+  }
 }
 
 function stopTicker() {
-	if (tickHandle) {
-		clearInterval(tickHandle);
-		tickHandle = null;
-	}
+  if (ticker) {
+    clearInterval(ticker);
+    ticker = null;
+  }
 }
 
-function ensureTicker() {
-	if (tickHandle) return;
-	tickHandle = setInterval(() => {
-		tick();
-		if (!hasActiveContent()) {
-			stopTicker();
-			if (alertWin) {
-				alertWin.close();
-			}
-			return;
-		}
-		syncToWebview();
-		resizeToContent();
-	}, 1000);
+function startTicker() {
+  if (ticker) return;
+  ticker = setInterval(() => {
+    tick();
+    if (!hasContent()) {
+      stopTicker();
+      win?.close();
+      return;
+    }
+    sync();
+    resize();
+  }, 1000);
+}
+
+export const alertPanelRpc = BrowserView.defineRPC({
+  maxRequestTime: 5000,
+  handlers: {
+    requests: {
+      dismiss: () => {
+        state = freshState();
+        stopTicker();
+        win?.close();
+        return { ok: true };
+      },
+    },
+    messages: {},
+  },
+});
+
+async function getAlertUrl() {
+  const channel = await Updater.localInfo.channel();
+  if (channel === 'dev') {
+    try {
+      await fetch(`${DEV_SERVER_ORIGIN}/alertpanel.html`, { method: 'HEAD' });
+      return `${DEV_SERVER_ORIGIN}/alertpanel.html`;
+    } catch { /* fall through */ }
+  }
+  return 'views://mainview/alertpanel.html';
 }
 
 async function ensureWindow() {
-	if (alertWin) {
-		return alertWin;
-	}
+  if (win) return win;
 
-	const url = await getAlertPanelUrl();
-	const frame = computeFrame(contentHeightEstimate());
+  const url = await getAlertUrl();
+  const frame = computeFrame(estimateHeight());
 
-	const win = new BrowserWindow({
-		title: 'RedAlert',
-		url,
-		frame,
-		titleBarStyle: 'hidden',
-		transparent: true,
-		rpc: alertPanelRpc,
-	});
+  const w = new BrowserWindow({
+    title: 'RedAlert',
+    url,
+    frame,
+    titleBarStyle: 'hidden',
+    transparent: true,
+    rpc: alertPanelRpc,
+  });
 
-	domReady = false;
+  ready = false;
 
-	win.webview.on('dom-ready', () => {
-		domReady = true;
-		syncToWebview();
-	});
+  w.webview.on('dom-ready', () => {
+    ready = true;
+    sync();
+  });
 
-	win.on('close', (e) => {
-		if (e.data.id === win.id) {
-			alertWin = null;
-			domReady = false;
-			stopTicker();
-			resetState();
-		}
-	});
+  w.on('close', (e) => {
+    if (e.data.id === w.id) {
+      win = null;
+      ready = false;
+      stopTicker();
+      state = freshState();
+    }
+  });
 
-	win.setAlwaysOnTop(true);
-	alertWin = win;
-	return win;
+  w.setAlwaysOnTop(true);
+  win = w;
+  return w;
 }
 
-async function presentOrClose() {
-	if (!hasActiveContent()) {
-		stopTicker();
-		if (alertWin) {
-			alertWin.close();
-		}
-		return;
-	}
-
-	ensureTicker();
-	const win = await ensureWindow();
-	resizeToContent();
-	win.show();
-	syncToWebview();
+async function present() {
+  if (!hasContent()) {
+    stopTicker();
+    win?.close();
+    return;
+  }
+  startTicker();
+  const w = await ensureWindow();
+  resize();
+  w.show();
+  sync();
 }
 
-/**
- * @param {{ kind: 'batch'; alerts: unknown[] } | { kind: 'missiles'; alert: object } | { kind: 'end'; alert: object }} payload
- */
-export async function handleSocketAlertDispatch(payload) {
-	await loadPrefs();
-	if (payload.kind === 'batch') {
-		for (const a of payload.alerts) {
-			if (a && typeof a === 'object') {
-				applyIncomingAlert(/** @type {Record<string, unknown>} */ (a));
-			}
-		}
-	} else if (payload.kind === 'missiles') {
-		const alert = /** @type {Record<string, unknown>} */ ({
-			...payload.alert,
-			type: 'missiles',
-		});
-		applyIncomingAlert(alert);
-	} else if (payload.kind === 'end') {
-		if (payload.alert && typeof payload.alert === 'object') {
-			applyEndAlert(/** @type {Record<string, unknown>} */ (payload.alert));
-		}
-	}
+async function loadPrefs() {
+  prefs = await readPreferences();
+}
 
-	await presentOrClose();
+export async function refreshAfterPrefsChange() {
+  await loadPrefs();
+  if (win && ready) {
+    sync();
+    resize();
+  }
+}
+
+export async function handleAlertDispatch(payload) {
+  await loadPrefs();
+
+  if (payload.kind === 'batch') {
+    for (const a of payload.alerts) {
+      if (a && typeof a === 'object') mergeAlert(a);
+    }
+  } else if (payload.kind === 'missiles') {
+    mergeAlert({ ...payload.alert, type: 'missiles' });
+  } else if (payload.kind === 'end') {
+    if (payload.alert && typeof payload.alert === 'object') mergeEnd(payload.alert);
+  }
+
+  await present();
 }

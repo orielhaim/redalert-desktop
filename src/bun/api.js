@@ -8,9 +8,7 @@ export const api = ky.create({
   timeout: 12_000,
   retry: 0,
   hooks: {
-    beforeRequest: [
-      (request) => console.log(`[api] ${request.method} ${request.url}`),
-    ],
+    beforeRequest: [(req) => console.log(`[api] ${req.method} ${req.url}`)],
     afterResponse: [
       (_req, _opts, res) => {
         console.log(`[api] ${res.status} ${res.url}`);
@@ -22,54 +20,34 @@ export const api = ky.create({
 
 export async function getApiKey() {
   try {
-    return await Bun.secrets.get({
-      service: SECRETS_SERVICE,
-      name: SECRETS_KEY_NAME,
-    });
+    return await Bun.secrets.get({ service: SECRETS_SERVICE, name: SECRETS_KEY_NAME });
   } catch {
     return null;
   }
 }
 
 export async function setApiKey(value) {
-  await Bun.secrets.set({
-    service: SECRETS_SERVICE,
-    name: SECRETS_KEY_NAME,
-    value,
-  });
+  await Bun.secrets.set({ service: SECRETS_SERVICE, name: SECRETS_KEY_NAME, value });
 }
 
-function handleApiError(err, label = 'request') {
-  console.error(`[api] ${label} error:`, err.message);
-
-  if (err && typeof err === 'object' && 'response' in err) {
+function formatApiError(err, label = 'request') {
+  console.error(`[api] ${label}:`, err.message);
+  if (err?.response) {
     const { status } = err.response;
     if (status === 401 || status === 403) {
       return { ok: false, error: 'Invalid API key. Please double-check it.' };
     }
-    return {
-      ok: false,
-      error: `Server returned an unexpected status: ${status}.`,
-    };
+    return { ok: false, error: `Server returned status ${status}.` };
   }
-
-  return {
-    ok: false,
-    error: 'Could not reach the RedAlert server. Check your connection.',
-  };
+  return { ok: false, error: 'Could not reach the server. Check your connection.' };
 }
 
 export async function verifyKey(key) {
-  if (!key?.trim()) {
-    return { ok: false, error: 'API key cannot be empty.' };
-  }
-
+  if (!key?.trim()) return { ok: false, error: 'API key cannot be empty.' };
   try {
-    await api.get('active', {
-      headers: { Authorization: `Bearer ${key.trim()}` },
-    });
+    await api.get('active', { headers: { Authorization: `Bearer ${key.trim()}` } });
     return { ok: true };
   } catch (err) {
-    return handleApiError(err, 'verifyKey');
+    return formatApiError(err, 'verifyKey');
   }
 }

@@ -1,17 +1,9 @@
 import { BrowserView } from 'electrobun/bun';
-import { verifyKey, setApiKey, getApiKey } from './api';
-import {
-  catalogFileExists,
-  getAllCityNames,
-  getCitiesCatalogStatus,
-  syncCitiesCatalog,
-} from './cities-catalog.js';
-import { refreshAlertPanelAfterPrefsChange } from './alert-window.js';
-import {
-  readPreferences,
-  writePreferences,
-} from './notification-preferences.js';
-import { startSocket } from './socket';
+import { verifyKey, setApiKey, getApiKey } from './api.js';
+import { catalogFileExists, getAllCityNames, getCatalogStatus, syncCatalog } from './cities-catalog.js';
+import { refreshAfterPrefsChange } from './alert-window.js';
+import { readPreferences, updateSection } from './preferences.js';
+import { startSocket } from './socket.js';
 
 export const rpc = BrowserView.defineRPC({
   maxRequestTime: 300_000,
@@ -20,60 +12,40 @@ export const rpc = BrowserView.defineRPC({
       verifyAndSaveApiKey: async ({ key }) => {
         const result = await verifyKey(key);
         if (!result.ok) return result;
-
         try {
           await setApiKey(key.trim());
         } catch {
-          return {
-            ok: false,
-            error:
-              'Key verified but could not be saved to the system keychain.',
-          };
+          return { ok: false, error: 'Key verified but could not be saved to keychain.' };
         }
-
         startSocket(key.trim());
         return { ok: true };
       },
 
-      hasApiKey: async () => {
-        return !!(await getApiKey());
-      },
+      hasApiKey: async () => !!(await getApiKey()),
 
-      getCitiesCatalogStatus: async () => {
-        return getCitiesCatalogStatus();
-      },
+      getCatalogStatus: () => getCatalogStatus(),
 
-      catalogFileExists: async () => {
-        return { exists: await catalogFileExists() };
-      },
+      catalogFileExists: async () => ({ exists: await catalogFileExists() }),
 
-      syncCitiesCatalog: async () => {
+      syncCatalog: async () => {
         const key = await getApiKey();
-        if (!key) {
-          return { ok: false, error: 'Not signed in.' };
+        if (!key) return { ok: false, error: 'Not signed in.' };
+        return syncCatalog(key);
+      },
+
+      getCityNames: async () => ({ names: getAllCityNames() }),
+
+      getPreferences: () => readPreferences(),
+
+      updateNotificationPrefs: async (data) => {
+        if (!data || typeof data !== 'object') {
+          return { ok: false, error: 'Invalid data.' };
         }
-        return syncCitiesCatalog(key);
-      },
-
-      getCityPickerNames: async () => {
-        return { names: getAllCityNames() };
-      },
-
-      getNotificationPreferences: async () => {
-        return readPreferences();
-      },
-
-      setNotificationPreferences: async (prefs) => {
-        if (!prefs || typeof prefs !== 'object') {
-          return { ok: false, error: 'Invalid preferences.' };
-        }
-        await writePreferences({
-          selectedCities: Array.isArray(prefs.selectedCities)
-            ? prefs.selectedCities
-            : [],
-          countdownEnabled: prefs.countdownEnabled !== false,
+        await updateSection('notifications', {
+          selectedCities: Array.isArray(data.selectedCities) ? data.selectedCities : [],
+          countdownEnabled: data.countdownEnabled !== false,
         });
-        await refreshAlertPanelAfterPrefsChange();
+        await refreshAfterPrefsChange();
         return { ok: true };
       },
     },

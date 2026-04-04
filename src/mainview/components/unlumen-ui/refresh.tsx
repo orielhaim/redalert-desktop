@@ -13,7 +13,6 @@ type ButtonProps = HTMLMotionProps<"button"> &
 
 export interface RefreshButtonProps
   extends Omit<ButtonProps, "children" | "asChild"> {
-  /** Called on tap. Can be async — awaited before resetting the animation. */
   onRefresh?: () => void | Promise<void>;
   /** Icon size in px. @default 14 */
   iconSize?: number;
@@ -33,7 +32,6 @@ export function RefreshButton({
 }: RefreshButtonProps) {
   const rotateControls = useAnimation();
   const resolvedSize = size ?? (label ? "sm" : "icon-sm");
-  // Accumulated rotation — always increments negatively so it never reverses
   const totalRotation = React.useRef(0);
 
   const animateTo = React.useCallback(

@@ -1,41 +1,34 @@
 import Electrobun, { BrowserWindow, Tray, Utils, Updater } from 'electrobun/bun';
-import { loadCatalogIntoMemory } from './cities-catalog.js';
-import { handleSocketAlertDispatch } from './alert-window';
-import { rpc } from './ipc';
-import { setSocketAlertHandler, startSocket, stopSocket } from './socket';
+import { loadCatalog } from './cities-catalog.js';
+import { handleAlertDispatch } from './alert-window.js';
+import { rpc } from './ipc.js';
+import { setAlertHandler, startSocket, stopSocket } from './socket.js';
 
-setSocketAlertHandler(handleSocketAlertDispatch);
+setAlertHandler(handleAlertDispatch);
 
 const SECRETS_SERVICE = 'com.redalert.desktop';
 const SECRETS_KEY_NAME = 'api-key';
-
 const DEV_SERVER_PORT = 5173;
 const DEV_SERVER_URL = `http://localhost:${DEV_SERVER_PORT}`;
-
 const TRAY_IMAGE = 'views://mainview/assets/logo.png';
 
 let mainWindow = null;
 
-Electrobun.events.on('before-quit', () => {
-  stopSocket();
-});
+Electrobun.events.on('before-quit', () => stopSocket());
 
 async function getMainViewUrl() {
   const channel = await Updater.localInfo.channel();
   if (channel === 'dev') {
     try {
       await fetch(DEV_SERVER_URL, { method: 'HEAD' });
-      console.log(`HMR enabled: Using Vite dev server at ${DEV_SERVER_URL}`);
+      console.log(`[startup] HMR: ${DEV_SERVER_URL}`);
       return DEV_SERVER_URL;
     } catch {
-      console.log(
-        "Vite dev server not running. Run 'bun run dev:hmr' for HMR support.",
-      );
+      console.log('[startup] Vite not running, using bundled view.');
     }
   }
   return 'views://mainview/index.html';
 }
-
 
 async function showMainWindow() {
   if (mainWindow) {
@@ -51,10 +44,8 @@ async function showMainWindow() {
     rpc,
   });
 
-  win.on('close', (event) => {
-    if (event.data.id === win.id) {
-      mainWindow = null;
-    }
+  win.on('close', (e) => {
+    if (e.data.id === win.id) mainWindow = null;
   });
 
   mainWindow = win;
@@ -75,36 +66,27 @@ function setupTray() {
     { type: 'normal', label: 'Quit RedAlert', action: 'quit' },
   ]);
 
-  tray.on('tray-clicked', (event) => {
-    const action = event.data.action;
-    if (action === 'quit') {
+  tray.on('tray-clicked', (e) => {
+    if (e.data.action === 'quit') {
       Utils.quit();
-      return;
-    }
-    if (action === 'open' || action === '') {
+    } else {
       void showMainWindow();
     }
   });
 }
 
 try {
-  const key = await Bun.secrets.get({
-    service: SECRETS_SERVICE,
-    name: SECRETS_KEY_NAME,
-  });
+  const key = await Bun.secrets.get({ service: SECRETS_SERVICE, name: SECRETS_KEY_NAME });
   if (key) {
-    console.log('[startup] Found stored API key — resuming socket connection.');
+    console.log('[startup] API key found, connecting.');
     startSocket(key);
-    const n = await loadCatalogIntoMemory();
-    if (n > 0) {
-      console.log(`[startup] Loaded ${n} cities from local catalog.`);
-    }
+    const n = await loadCatalog();
+    if (n > 0) console.log(`[startup] Loaded ${n} cities.`);
   }
 } catch {
-  console.log('[startup] No stored API key found.');
+  console.log('[startup] No stored API key.');
 }
 
 setupTray();
 await showMainWindow();
-
 console.log('RedAlert Desktop started.');

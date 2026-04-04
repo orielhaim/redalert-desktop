@@ -20,7 +20,7 @@ export default {
 			"dist/assets": "views/mainview/assets",
 			"src/mainview/assets/logo.png": "views/mainview/assets/logo.png",
 		},
-		// Ignore Vite output in watch mode — HMR handles view rebuilds separately
+		// Ignore Vite output in watch mode - HMR handles view rebuilds separately
 		watchIgnore: ["dist/**"],
 		mac: {
 			bundleCEF: false,
