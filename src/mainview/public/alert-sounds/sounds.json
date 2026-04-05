@@ -1,7 +1,24 @@
 {
-  "sounds": [{
-    "id": "siren1",
-    "name": "Siren 1",
-    "url": "siren1.mp3"
-  }]
+  "sounds": [
+    {
+      "id": "siren1",
+      "name": "Siren 1",
+      "url": "siren1.mp3"
+    },
+    {
+      "id": "siren2",
+      "name": "Siren 2",
+      "url": "siren2.mp3"
+    },
+    {
+      "id": "siren3",
+      "name": "Siren 3",
+      "url": "siren3.mp3"
+    },
+    {
+      "id": "siren4",
+      "name": "Siren 4",
+      "url": "siren4.mp3"
+    }
+  ]
 }

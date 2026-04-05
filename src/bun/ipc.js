@@ -6,9 +6,9 @@ import { readPreferences, updateSection } from './preferences.js';
 import { startSocket } from './socket.js';
 import {
   getAlertSounds,
-  importCustomAlertSound,
-  removeCustomAlertSound,
-  updateAudioPrefs,
+  importCustomSound,
+  removeCustomSound,
+  updateSlotPreferences,
 } from './audio-sounds.js';
 
 export const rpc = BrowserView.defineRPC({
@@ -47,25 +47,23 @@ export const rpc = BrowserView.defineRPC({
 
       importCustomAlertSound: async (data) => {
         if (!data || typeof data !== 'object') return { ok: false, error: 'Invalid data.' };
-        return importCustomAlertSound({ filePath: data.filePath, name: data.name });
+        return importCustomSound({ filePath: data.filePath, name: data.name });
       },
 
       removeCustomAlertSound: async (data) => {
         if (!data || typeof data !== 'object') return { ok: false, error: 'Invalid data.' };
-        return removeCustomAlertSound({ id: data.id });
+        return removeCustomSound({ id: data.id });
       },
 
       updateAudioPrefs: async (data) => {
         if (!data || typeof data !== 'object') return { ok: false, error: 'Invalid data.' };
-        const result = await updateAudioPrefs({ slots: data.slots });
+        const result = await updateSlotPreferences({ slots: data.slots });
         if (result.ok) await refreshAfterPrefsChange();
         return result;
       },
 
       updateNotificationPrefs: async (data) => {
-        if (!data || typeof data !== 'object') {
-          return { ok: false, error: 'Invalid data.' };
-        }
+        if (!data || typeof data !== 'object') return { ok: false, error: 'Invalid data.' };
         await updateSection('notifications', {
           selectedCities: Array.isArray(data.selectedCities) ? data.selectedCities : [],
           countdownEnabled: data.countdownEnabled !== false,

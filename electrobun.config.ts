@@ -4,7 +4,7 @@ export default {
 	app: {
 		name: "RedAlert",
 		identifier: "redalert.orielhaim.com",
-		version: "0.1.2",
+		version: "0.2.0",
 	},
 	runtime: {
 		exitOnLastWindowClosed: false,
@@ -21,6 +21,7 @@ export default {
 			"src/mainview/assets/logo.png": "views/mainview/assets/logo.png",
 			"src/mainview/assets/icon_16x16.png": "views/mainview/assets/icon_16x16.png",
 			"dist/alert-sounds": "views/mainview/alert-sounds",
+			"zig-out/bin/redalert_audio.dll": "native/redalert_audio.dll",
 		},
 		// Ignore Vite output in watch mode - HMR handles view rebuilds separately
 		watchIgnore: ["dist/**"],

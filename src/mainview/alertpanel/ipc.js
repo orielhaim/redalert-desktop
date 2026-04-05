@@ -7,12 +7,6 @@ const rpc = Electroview.defineRPC({
       syncState: ({ state }) => {
         window.dispatchEvent(new CustomEvent('redalert:state', { detail: state }));
       },
-      playAlertSound: ({ url, slot }) => {
-        window.dispatchEvent(new CustomEvent('redalert:play-sound', { detail: { url, slot } }));
-      },
-      stopAlertSound: () => {
-        window.dispatchEvent(new CustomEvent('redalert:stop-sound'));
-      },
     },
   },
 });

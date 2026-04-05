@@ -2,7 +2,6 @@ import { StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AlertTriangle, Bell, MapPin, Radio, ShieldOff, Timer, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Howl } from 'howler';
 import './index.css';
 import { electroview } from './ipc';
 import '@/lib/i18n';
@@ -13,17 +12,19 @@ function fmt(seconds) {
 }
 
 function typeLabel(type, t) {
-  const typeValue = type.toLowerCase();
-  if (typeValue === 'missiles') return t('alertPanel.typeLabel.missiles');
-  if (typeValue === 'newsflash') return t('alertPanel.typeLabel.newsFlash');
+  const key = type.toLowerCase();
+  if (key === 'missiles') return t('alertPanel.typeLabel.missiles');
+  if (key === 'newsflash') return t('alertPanel.typeLabel.newsFlash');
   return t('alertPanel.typeLabel.default', { type });
 }
 
 function SectionIcon({ type }) {
-  const t = type.toLowerCase();
-  if (t === 'missiles') return <Radio className="size-5 shrink-0 text-amber-300" strokeWidth={2} aria-hidden />;
+  const key = type.toLowerCase();
+  if (key === 'missiles') return <Radio className="size-5 shrink-0 text-amber-300" strokeWidth={2} aria-hidden />;
   return <AlertTriangle className="size-5 shrink-0 text-red-300" strokeWidth={2} aria-hidden />;
 }
+
+// ── Alert panel UI ───────────────────────────────────────────────────────────
 
 function AlertPanel() {
   const [snap, setSnap] = useState(null);
@@ -53,7 +54,6 @@ function AlertPanel() {
         </p>
       ) : (
         <>
-          {/* News flash */}
           {snap?.newsFlash?.cities.length > 0 && (
             <section className="relative overflow-hidden rounded-2xl border border-sky-400/40 bg-sky-950/80 backdrop-blur-xl shadow-2xl">
               <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,var(--tw-gradient-stops))] from-sky-300/20 via-transparent to-transparent opacity-30" />
@@ -80,7 +80,6 @@ function AlertPanel() {
             </section>
           )}
 
-          {/* Active alerts by type */}
           {(snap?.alerts ?? []).map((block) => {
             const isMissile = block.type.toLowerCase() === 'missiles';
             return (
@@ -91,27 +90,29 @@ function AlertPanel() {
                   isMissile ? 'border-amber-400/40 bg-amber-950/80' : 'border-red-400/45 bg-red-950/85',
                 ].join(' ')}
               >
-                <div className={[
-                  'pointer-events-none absolute inset-0 opacity-[0.12]',
-                  isMissile
-                    ? 'bg-[radial-gradient(ellipse_at_top_right,var(--tw-gradient-stops))] from-amber-300 via-transparent to-transparent'
-                    : 'bg-[radial-gradient(ellipse_at_top_right,var(--tw-gradient-stops))] from-red-400 via-amber-200/80 to-transparent',
-                ].join(' ')} />
+                <div
+                  className={[
+                    'pointer-events-none absolute inset-0 opacity-[0.12]',
+                    isMissile
+                      ? 'bg-[radial-gradient(ellipse_at_top_right,var(--tw-gradient-stops))] from-amber-300 via-transparent to-transparent'
+                      : 'bg-[radial-gradient(ellipse_at_top_right,var(--tw-gradient-stops))] from-red-400 via-amber-200/80 to-transparent',
+                  ].join(' ')}
+                />
                 <div className="relative space-y-3 p-4">
                   <div className="flex items-center gap-2">
                     <SectionIcon type={block.type} />
-                    <div>
                     <h2 className="text-base font-semibold leading-snug text-white">
                       {block.title || typeLabel(block.type, t)}
                     </h2>
-                    </div>
                   </div>
 
                   {block.cities.length > 0 && (
-                    <ul className={[
-                      'space-y-1.5 rounded-xl border border-white/10 bg-black/30 px-3 py-2',
-                      countdownOn ? 'space-y-2' : '',
-                    ].join(' ')}>
+                    <ul
+                      className={[
+                        'space-y-1.5 rounded-xl border border-white/10 bg-black/30 px-3 py-2',
+                        countdownOn ? 'space-y-2' : '',
+                      ].join(' ')}
+                    >
                       {block.cities.map((row) => (
                         <li
                           key={`${block.type}-${row.name}`}
@@ -143,7 +144,6 @@ function AlertPanel() {
             );
           })}
 
-          {/* Ending */}
           {snap?.ending?.cities.length > 0 && (
             <section className="relative overflow-hidden rounded-2xl border border-emerald-400/35 bg-emerald-950/75 backdrop-blur-xl shadow-2xl">
               <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,var(--tw-gradient-stops))] from-emerald-300/15 via-transparent to-transparent opacity-25" />
@@ -175,64 +175,10 @@ function AlertPanel() {
   );
 }
 
-function useAlertAudio() {
-  useEffect(() => {
-    let currentHowl = null;
-
-    function stopCurrent() {
-      if (currentHowl) {
-        currentHowl.off();
-        currentHowl.stop();
-        currentHowl.unload();
-        currentHowl = null;
-      }
-    }
-
-    function onPlay(e) {
-      const { url } = e.detail ?? {};
-      if (!url) return;
-
-      stopCurrent();
-
-      const howl = new Howl({
-        src: [url],
-        html5: true,
-        onend: () => {
-          currentHowl = null;
-          electroview.rpc.request.alertSoundEnded({}).catch(() => {});
-        },
-        onstop: () => {
-          currentHowl = null;
-        },
-        onloaderror: (_id, err) => {
-          console.error('[audio] Load error:', err);
-          currentHowl = null;
-          electroview.rpc.request.alertSoundEnded({}).catch(() => {});
-        },
-      });
-
-      currentHowl = howl;
-      howl.play();
-    }
-
-    function onStop() {
-      stopCurrent();
-    }
-
-    window.addEventListener('redalert:play-sound', onPlay);
-    window.addEventListener('redalert:stop-sound', onStop);
-
-    return () => {
-      window.removeEventListener('redalert:play-sound', onPlay);
-      window.removeEventListener('redalert:stop-sound', onStop);
-      stopCurrent();
-    };
-  }, []);
-}
+// ── Root app ─────────────────────────────────────────────────────────────────
 
 function App() {
   const { t } = useTranslation();
-  useAlertAudio();
 
   useEffect(() => {
     document.title = t('app.name');

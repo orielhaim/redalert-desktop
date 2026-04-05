@@ -2,6 +2,7 @@ import { BrowserView, BrowserWindow, Screen, Updater } from 'electrobun/bun';
 import { getCountdown } from './cities-catalog.js';
 import { filterCities, readPreferences } from './preferences.js';
 import { resolveSoundUrl } from './audio-sounds.js';
+import { playAlertFromUrl, stopAlertPlayback } from './alert-audio-playback.js';
 
 const DEV_SERVER_PORT = 5173;
 const DEV_SERVER_ORIGIN = `http://localhost:${DEV_SERVER_PORT}`;
@@ -9,7 +10,7 @@ const PANEL_WIDTH = 384;
 const MARGIN = 16;
 const MAX_HEIGHT = 720;
 const ENDING_TTL = 30_000;
-const EXPIRED_GRACE = 30_000; // ms after countdown hits 0 before removing city
+const EXPIRED_GRACE = 30_000;
 
 let prefs = { notifications: { selectedCities: [], countdownEnabled: true } };
 let win = null;
@@ -17,8 +18,80 @@ let ready = false;
 let state = freshState();
 let ticker = null;
 
-// Playback state machine: 'idle' | 'playingNewsFlash' | 'playingRealAlert'
-let audioStatus = 'idle';
+// ── Audio (backend via sound-play in alert-audio-worker.mjs) ─────────────────
+
+const audio = {
+  /** @type {'idle' | 'newsFlash' | 'realAlert'} */
+  status: 'idle',
+
+  /** Resolve a slot name to a playable URL. */
+  async _resolve(slot) {
+    const id = prefs.audio?.slots?.[slot]?.soundId;
+    if (!id || id === 'disabled') return null;
+    return resolveSoundUrl(id);
+  },
+
+  async _startPlayback(url) {
+    try {
+      await playAlertFromUrl(url, { onEnded: () => this.onEnded() });
+    } catch (err) {
+      console.error('[audio] playback failed:', err);
+      this.status = 'idle';
+    }
+  },
+
+  _stop() {
+    stopAlertPlayback();
+  },
+
+  onEnded() {
+    this.status = 'idle';
+  },
+
+  /** Reset on window close — stops subprocess so audio cannot outlive the panel. */
+  reset() {
+    this.status = 'idle';
+    stopAlertPlayback();
+  },
+
+  /**
+   * Rules:
+   *  - 'end' alerts never trigger sound.
+   *  - newsFlash: play only if idle.
+   *  - realAlert: preempts newsFlash, won't restart if already playing.
+   */
+  async play(kind) {
+    if (kind === 'end') return;
+
+    if (kind === 'newsFlash') {
+      if (this.status !== 'idle') return;
+
+      this.status = 'newsFlash';
+
+      const url = await this._resolve('newsFlash');
+      if (!url) {
+        this.status = 'idle';
+        return;
+      }
+      await this._startPlayback(url);
+      return;
+    }
+
+    if (this.status === 'realAlert') return;
+    if (this.status === 'newsFlash') this._stop();
+
+    this.status = 'realAlert';
+
+    const url = await this._resolve('realAlert');
+    if (!url) {
+      this.status = 'idle';
+      return;
+    }
+    await this._startPlayback(url);
+  },
+};
+
+// ── State helpers ────────────────────────────────────────────────────────────
 
 function freshState() {
   return {
@@ -100,11 +173,7 @@ function mergeAlert(alert) {
     const raw = countdown ? getCountdown(city) : null;
     const initial = typeof raw === 'number' && raw > 0 ? Math.floor(raw) : 0;
     const expired = countdown && initial <= 0;
-    bucket.cities[city] = {
-      remaining: initial,
-      expired,
-      expiredAt: expired ? Date.now() : null,
-    };
+    bucket.cities[city] = { remaining: initial, expired, expiredAt: expired ? Date.now() : null };
   }
 }
 
@@ -139,7 +208,6 @@ function tick() {
       }
     }
 
-    // Remove cities whose countdown expired and grace period passed
     for (const [key, bucket] of Object.entries(state.typed)) {
       for (const [cityName, entry] of Object.entries(bucket.cities)) {
         if (entry.expired && entry.expiredAt && now - entry.expiredAt > EXPIRED_GRACE) {
@@ -154,9 +222,10 @@ function tick() {
 }
 
 function snapshot() {
-  const newsFlash = state.newsFlash.cities.length > 0
-    ? { title: state.newsFlash.title, instructions: state.newsFlash.instructions, cities: [...state.newsFlash.cities] }
-    : null;
+  const newsFlash =
+    state.newsFlash.cities.length > 0
+      ? { title: state.newsFlash.title, instructions: state.newsFlash.instructions, cities: [...state.newsFlash.cities] }
+      : null;
 
   const alerts = Object.entries(state.typed)
     .filter(([, b]) => Object.keys(b.cities).length > 0)
@@ -164,16 +233,13 @@ function snapshot() {
       type,
       title: b.title,
       instructions: b.instructions,
-      cities: Object.entries(b.cities).map(([name, s]) => ({
-        name,
-        remaining: s.remaining,
-        expired: s.expired,
-      })),
+      cities: Object.entries(b.cities).map(([name, s]) => ({ name, remaining: s.remaining, expired: s.expired })),
     }));
 
-  const ending = state.ending.cities.length > 0
-    ? { title: state.ending.title, instructions: state.ending.instructions, cities: state.ending.cities.map((c) => ({ name: c.name, removeAt: c.removeAt })) }
-    : null;
+  const ending =
+    state.ending.cities.length > 0
+      ? { title: state.ending.title, instructions: state.ending.instructions, cities: state.ending.cities.map((c) => ({ name: c.name, removeAt: c.removeAt })) }
+      : null;
 
   return { newsFlash, alerts, ending, countdownEnabled: prefs.notifications.countdownEnabled };
 }
@@ -204,10 +270,7 @@ function resize() {
   const h = estimateHeight();
   const { workArea } = Screen.getPrimaryDisplay();
   const maxH = Math.min(MAX_HEIGHT, Math.max(180, workArea.height - MARGIN * 2));
-  const newHeight = Math.min(Math.max(h, 160), maxH);
-
-  // Only update size, preserve current position
-  win.setSize(PANEL_WIDTH, newHeight);
+  win.setSize(PANEL_WIDTH, Math.min(Math.max(h, 160), maxH));
 }
 
 function sync() {
@@ -240,6 +303,8 @@ function startTicker() {
   }, 1000);
 }
 
+// ── RPC & Window ─────────────────────────────────────────────────────────────
+
 export const alertPanelRpc = BrowserView.defineRPC({
   maxRequestTime: 5000,
   handlers: {
@@ -250,15 +315,8 @@ export const alertPanelRpc = BrowserView.defineRPC({
         win?.close();
         return { ok: true };
       },
-      alertSoundEnded: () => {
-        onAudioEnded();
-        return { ok: true };
-      },
     },
-    messages: {
-      playAlertSound: () => {},
-      stopAlertSound: () => {},
-    },
+    messages: {},
   },
 });
 
@@ -268,7 +326,9 @@ async function getAlertUrl() {
     try {
       await fetch(`${DEV_SERVER_ORIGIN}/alertpanel.html`, { method: 'HEAD' });
       return `${DEV_SERVER_ORIGIN}/alertpanel.html`;
-    } catch { /* fall through */ }
+    } catch {
+      /* fall through */
+    }
   }
   return 'views://mainview/alertpanel.html';
 }
@@ -285,7 +345,7 @@ async function ensureWindow() {
     frame,
     titleBarStyle: 'hidden',
     transparent: true,
-    passthrough: true, // Allow clicks to pass through transparent regions
+    passthrough: true,
     rpc: alertPanelRpc,
   });
 
@@ -302,7 +362,7 @@ async function ensureWindow() {
       ready = false;
       stopTicker();
       state = freshState();
-      audioStatus = 'idle';
+      audio.reset();
     }
   });
 
@@ -328,71 +388,7 @@ async function loadPrefs() {
   prefs = await readPreferences();
 }
 
-function sendPlaySound(url, slot) {
-  if (!win || !ready) return;
-  try {
-    win.webview.rpc.send.playAlertSound({ url, slot });
-  } catch (err) {
-    console.error('[audio] Failed to send playAlertSound:', err);
-  }
-}
-
-function sendStopSound() {
-  if (!win || !ready) return;
-  try {
-    win.webview.rpc.send.stopAlertSound({});
-  } catch (err) {
-    console.error('[audio] Failed to send stopAlertSound:', err);
-  }
-}
-
-async function triggerSound(slot) {
-  const soundId = prefs.audio?.slots?.[slot]?.soundId;
-  if (!soundId || soundId === 'disabled') return null;
-  const url = await resolveSoundUrl(soundId);
-  return url ? { soundId, url } : null;
-}
-
-export function onAudioEnded() {
-  audioStatus = 'idle';
-}
-
-async function dispatchAudio(kind) {
-  if (kind === 'end') return;
-
-  const isNewsFlash = kind === 'newsFlash';
-  const slot = isNewsFlash ? 'newsFlash' : 'realAlert';
-
-  if (isNewsFlash) {
-    // Ignore if already playing any sound (duplicate newsFlash or real alert ongoing)
-    if (audioStatus !== 'idle') return;
-
-    const resolved = await triggerSound('newsFlash');
-    if (!resolved) return;
-
-    audioStatus = 'playingNewsFlash';
-    sendPlaySound(resolved.url, slot);
-    return;
-  }
-
-  // Real alert
-  const realSlotId = prefs.audio?.slots?.realAlert?.soundId;
-  if (!realSlotId || realSlotId === 'disabled') return;
-
-  const resolved = await triggerSound('realAlert');
-  if (!resolved) return;
-
-  if (audioStatus === 'playingNewsFlash') {
-    // Preempt: stop newsFlash, play real alert
-    sendStopSound();
-  } else if (audioStatus === 'playingRealAlert') {
-    // Already playing a real alert; don't restart
-    return;
-  }
-
-  audioStatus = 'playingRealAlert';
-  sendPlaySound(resolved.url, slot);
-}
+// ── Exported handlers ────────────────────────────────────────────────────────
 
 export async function refreshAfterPrefsChange() {
   await loadPrefs();
@@ -405,6 +401,8 @@ export async function refreshAfterPrefsChange() {
 export async function handleAlertDispatch(payload) {
   await loadPrefs();
 
+  let audioKind = null;
+
   if (payload.kind === 'batch') {
     let hasNewsFlash = false;
     let hasReal = false;
@@ -415,16 +413,19 @@ export async function handleAlertDispatch(payload) {
       if (t === 'newsflash') hasNewsFlash = true;
       else if (t) hasReal = true;
     }
-    // Real alerts take priority in a batch
-    if (hasReal) await dispatchAudio('realAlert');
-    else if (hasNewsFlash) await dispatchAudio('newsFlash');
+    if (hasReal) audioKind = 'realAlert';
+    else if (hasNewsFlash) audioKind = 'newsFlash';
   } else if (payload.kind === 'missiles') {
     mergeAlert({ ...payload.alert, type: 'missiles' });
-    await dispatchAudio('realAlert');
+    audioKind = 'realAlert';
   } else if (payload.kind === 'end') {
     if (payload.alert && typeof payload.alert === 'object') mergeEnd(payload.alert);
-    await dispatchAudio('end');
+    audioKind = 'end';
   }
 
   await present();
+
+  if (audioKind) {
+    await audio.play(audioKind);
+  }
 }

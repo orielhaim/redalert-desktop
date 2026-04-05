@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Bell, ChevronDown, Loader2, MapPin, Pause, Play, Plus, Search, Volume2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -28,112 +28,136 @@ const RED = 'oklch(0.62 0.22 25)';
 const SAVE_DEBOUNCE = 500;
 const ALLOWED_AUDIO_EXT = ['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.webm', '.flac'];
 
-// ─── Preview player (module-level singleton so it outlives renders) ───────────
-let _previewHowl = null;
-let _previewingId = null;
+// ── Preview audio manager ────────────────────────────────────────────────────
+// A tiny class to manage a single preview Howl instance. Used via useRef so
+// each SoundPicker doesn't need module-level singletons.
 
-function stopPreview() {
-  if (_previewHowl) {
-    _previewHowl.off();
-    _previewHowl.stop();
-    _previewHowl.unload();
-    _previewHowl = null;
-    _previewingId = null;
+class PreviewPlayer {
+  /** @type {Howl | null} */ _howl = null;
+  /** @type {string | null} */ activeId = null;
+  /** @type {(() => void) | null} */ _onChange = null;
+
+  constructor(onChange) {
+    this._onChange = onChange;
+  }
+
+  play(sound) {
+    this.stop();
+
+    this._howl = new Howl({
+      src: [sound.url],
+      html5: true,
+      onend: () => this._finished(),
+      onstop: () => this._finished(),
+      onloaderror: () => this._finished(),
+    });
+
+    this.activeId = sound.id;
+    this._onChange?.();
+    this._howl.play();
+  }
+
+  stop() {
+    if (!this._howl) return;
+    this._howl.off();
+    this._howl.stop();
+    this._howl.unload();
+    this._howl = null;
+    this.activeId = null;
+    this._onChange?.();
+  }
+
+  toggle(sound) {
+    if (this.activeId === sound.id) {
+      this.stop();
+    } else {
+      this.play(sound);
+    }
+  }
+
+  _finished() {
+    this._howl = null;
+    this.activeId = null;
+    this._onChange?.();
+  }
+
+  destroy() {
+    this.stop();
+    this._onChange = null;
   }
 }
 
-// ─── SoundPicker ──────────────────────────────────────────────────────────────
+// ── SoundPicker ──────────────────────────────────────────────────────────────
+
 function SoundPicker({ label, value, sounds, onChange, onAddCustom }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [previewingId, setPreviewingId] = useState(null);
-  const ref = useRef(null);
+  const [dropUp, setDropUp] = useState(false);
+  const containerRef = useRef(null);
+  const triggerRef = useRef(null);
+  const listRef = useRef(null);
+  const playerRef = useRef(null);
 
-  const selected = useMemo(
-    () => sounds.find((s) => s.id === value),
-    [sounds, value],
-  );
+  // Initialize preview player once
+  useEffect(() => {
+    playerRef.current = new PreviewPlayer(() => {
+      setPreviewingId(playerRef.current?.activeId ?? null);
+    });
+    return () => playerRef.current?.destroy();
+  }, []);
+
+  const selected = useMemo(() => sounds.find((s) => s.id === value), [sounds, value]);
 
   // Close on outside click
   useEffect(() => {
     if (!open) return;
     function handle(e) {
-      if (ref.current && !ref.current.contains(e.target)) setOpen(false);
+      if (containerRef.current && !containerRef.current.contains(e.target)) setOpen(false);
     }
     document.addEventListener('mousedown', handle);
     return () => document.removeEventListener('mousedown', handle);
   }, [open]);
 
-  // Cleanup preview when picker closes
+  // Stop preview when closing
   useEffect(() => {
-    if (!open) {
-      stopPreview();
-      setPreviewingId(null);
-    }
+    if (!open) playerRef.current?.stop();
   }, [open]);
 
-  // Sync external previewingId
-  useEffect(() => {
-    if (!open) return;
-    function check() {
-      setPreviewingId(_previewingId);
-    }
-    const id = setInterval(check, 150);
-    return () => clearInterval(id);
-  }, [open]);
+  // Determine dropdown direction based on available space
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) return;
+
+    const rect = triggerRef.current.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const spaceAbove = rect.top;
+    const estimatedHeight = Math.min(320, (sounds.length + 2) * 44 + 16);
+
+    setDropUp(spaceBelow < estimatedHeight && spaceAbove > spaceBelow);
+  }, [open, sounds.length]);
 
   function handleSelect(id) {
-    stopPreview();
-    setPreviewingId(null);
+    playerRef.current?.stop();
     onChange(id);
     setOpen(false);
   }
 
   function handlePreview(e, sound) {
     e.stopPropagation();
-
-    if (_previewingId === sound.id) {
-      stopPreview();
-      setPreviewingId(null);
-      return;
-    }
-
-    stopPreview();
-
-    const howl = new Howl({
-      src: [sound.url],
-      html5: true,
-      onend: () => {
-        _previewHowl = null;
-        _previewingId = null;
-        setPreviewingId(null);
-      },
-      onstop: () => {
-        _previewHowl = null;
-        _previewingId = null;
-        setPreviewingId(null);
-      },
-      onloaderror: () => {
-        _previewHowl = null;
-        _previewingId = null;
-        setPreviewingId(null);
-      },
-    });
-
-    _previewHowl = howl;
-    _previewingId = sound.id;
-    setPreviewingId(sound.id);
-    howl.play();
+    playerRef.current?.toggle(sound);
   }
 
-  const allOptions = [{ id: 'disabled', name: t('main.sound.disabled'), url: null, _isDisabled: true }, ...sounds];
+  const allOptions = [
+    { id: 'disabled', name: t('main.sound.disabled'), url: null, isPlaceholder: true },
+    ...sounds,
+  ];
 
   return (
     <div className="space-y-1.5">
       <Label className="text-xs text-white/45">{label}</Label>
-      <div className="relative" ref={ref}>
-        {/* Trigger */}
+      <div className="relative" ref={containerRef}>
         <button
+          ref={triggerRef}
           type="button"
           onClick={() => setOpen((v) => !v)}
           className="flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-white/[0.1] bg-black/25 px-3 text-sm text-white/90 transition hover:border-white/20 hover:bg-black/35 focus:outline-none"
@@ -143,7 +167,7 @@ function SoundPicker({ label, value, sounds, onChange, onAddCustom }) {
             <span className="truncate">
               {value === 'disabled' || !value
                 ? t('main.sound.disabled')
-                : (selected?.name ?? t('main.sound.selectPlaceholder'))}
+                : selected?.name ?? t('main.sound.selectPlaceholder')}
             </span>
           </div>
           <ChevronDown
@@ -154,15 +178,18 @@ function SoundPicker({ label, value, sounds, onChange, onAddCustom }) {
           />
         </button>
 
-        {/* Dropdown */}
         <AnimatePresence>
           {open && (
             <motion.ul
-              initial={{ opacity: 0, y: -6 }}
+              ref={listRef}
+              initial={{ opacity: 0, y: dropUp ? 6 : -6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
+              exit={{ opacity: 0, y: dropUp ? 6 : -6 }}
               transition={{ duration: 0.15 }}
-              className="absolute left-0 right-0 top-full z-30 mt-1.5 max-h-72 overflow-auto rounded-xl border border-white/[0.1] bg-[oklch(0.12_0_0)] py-1 shadow-2xl"
+              className={[
+                'absolute left-0 right-0 z-30 max-h-72 overflow-auto rounded-xl border border-white/[0.1] bg-[oklch(0.12_0_0)] py-1 shadow-2xl',
+                dropUp ? 'bottom-full mb-1.5' : 'top-full mt-1.5',
+              ].join(' ')}
             >
               {allOptions.map((opt) => {
                 const isSelected = opt.id === value || (opt.id === 'disabled' && !value);
@@ -191,8 +218,7 @@ function SoundPicker({ label, value, sounds, onChange, onAddCustom }) {
                         </span>
                       </button>
 
-                      {/* Preview button (skip for disabled option) */}
-                      {!opt._isDisabled && (
+                      {!opt.isPlaceholder && (
                         <button
                           type="button"
                           onClick={(e) => handlePreview(e, opt)}
@@ -204,9 +230,7 @@ function SoundPicker({ label, value, sounds, onChange, onAddCustom }) {
                               : 'text-white/40 hover:bg-white/[0.08] hover:text-white/80',
                           ].join(' ')}
                         >
-                          {isPreviewing
-                            ? <Pause className="h-3.5 w-3.5" />
-                            : <Play className="h-3.5 w-3.5" />}
+                          {isPreviewing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                         </button>
                       )}
                     </div>
@@ -214,11 +238,13 @@ function SoundPicker({ label, value, sounds, onChange, onAddCustom }) {
                 );
               })}
 
-              {/* Add custom */}
               <li className="border-t border-white/[0.06] mt-1 pt-1">
                 <button
                   type="button"
-                  onClick={() => { setOpen(false); onAddCustom(); }}
+                  onClick={() => {
+                    setOpen(false);
+                    onAddCustom();
+                  }}
                   className="flex w-full items-center gap-2 px-3 py-2.5 text-sm text-white/50 transition-colors hover:bg-white/[0.04] hover:text-white/80"
                 >
                   <Plus className="h-3.5 w-3.5" />
@@ -233,7 +259,8 @@ function SoundPicker({ label, value, sounds, onChange, onAddCustom }) {
   );
 }
 
-// ─── AddCustomSoundDialog ─────────────────────────────────────────────────────
+// ── AddCustomSoundDialog ─────────────────────────────────────────────────────
+
 function AddCustomSoundDialog({ open, onClose, onAdded }) {
   const { t } = useTranslation();
   const [name, setName] = useState('');
@@ -244,13 +271,18 @@ function AddCustomSoundDialog({ open, onClose, onAdded }) {
   const fileInputRef = useRef(null);
 
   useEffect(() => {
-    if (open) { setName(''); setFilePath(''); setFileName(''); setError(''); setLoading(false); }
+    if (open) {
+      setName('');
+      setFilePath('');
+      setFileName('');
+      setError('');
+      setLoading(false);
+    }
   }, [open]);
 
   function handleFileChange(e) {
     const file = e.target.files?.[0];
     if (!file) return;
-    // In Electrobun webview, file.path gives the absolute path
     const path = file.path ?? file.name;
     setFilePath(path);
     setFileName(file.name);
@@ -258,14 +290,22 @@ function AddCustomSoundDialog({ open, onClose, onAdded }) {
   }
 
   async function handleConfirm() {
-    if (!name.trim()) { setError('Name is required.'); return; }
-    if (!filePath) { setError('Choose a file first.'); return; }
+    if (!name.trim()) {
+      setError('Name is required.');
+      return;
+    }
+    if (!filePath) {
+      setError('Choose a file first.');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
-      const rpc = electroview?.rpc;
-      const res = await rpc.request.importCustomAlertSound({ filePath, name: name.trim() });
-      if (!res.ok) { setError(res.error ?? t('main.sound.addCustomError')); return; }
+      const res = await electroview?.rpc.request.importCustomAlertSound({ filePath, name: name.trim() });
+      if (!res.ok) {
+        setError(res.error ?? t('main.sound.addCustomError'));
+        return;
+      }
       onAdded(res.sound);
       onClose();
     } catch {
@@ -279,12 +319,7 @@ function AddCustomSoundDialog({ open, onClose, onAdded }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <button
-        type="button"
-        className="absolute inset-0 bg-black/70 backdrop-blur-sm"
-        onClick={onClose}
-        aria-label="Close"
-      />
+      <button type="button" className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} aria-label="Close" />
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -315,16 +350,8 @@ function AddCustomSoundDialog({ open, onClose, onAdded }) {
                 <Plus className="h-3.5 w-3.5" />
                 {t('main.sound.addCustomFileButton')}
               </button>
-              <span className="min-w-0 truncate text-sm text-white/40">
-                {fileName || t('main.sound.addCustomNoFile')}
-              </span>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept={ALLOWED_AUDIO_EXT.join(',')}
-                className="sr-only"
-                onChange={handleFileChange}
-              />
+              <span className="min-w-0 truncate text-sm text-white/40">{fileName || t('main.sound.addCustomNoFile')}</span>
+              <input ref={fileInputRef} type="file" accept={ALLOWED_AUDIO_EXT.join(',')} className="sr-only" onChange={handleFileChange} />
             </div>
           </div>
 
@@ -353,6 +380,8 @@ function AddCustomSoundDialog({ open, onClose, onAdded }) {
     </div>
   );
 }
+
+// ── MainPage ─────────────────────────────────────────────────────────────────
 
 export default function MainPage() {
   const [allNames, setAllNames] = useState([]);
@@ -384,9 +413,9 @@ export default function MainPage() {
       setSelected(Array.isArray(n.selectedCities) ? [...n.selectedCities] : []);
       setCountdownEnabled(n.countdownEnabled !== false);
       setSounds(Array.isArray(soundsList) ? soundsList : []);
-      const audioSlots = prefs?.audio?.slots ?? {};
-      setNewsFlashSoundId(audioSlots.newsFlash?.soundId ?? 'disabled');
-      setRealAlertSoundId(audioSlots.realAlert?.soundId ?? 'disabled');
+      const slots = prefs?.audio?.slots ?? {};
+      setNewsFlashSoundId(slots.newsFlash?.soundId ?? 'disabled');
+      setRealAlertSoundId(slots.realAlert?.soundId ?? 'disabled');
     } catch {
       /* ignore */
     } finally {
@@ -398,6 +427,7 @@ export default function MainPage() {
     void load();
   }, [load]);
 
+  // Auto-sync catalog on first load if missing
   useEffect(() => {
     let cancelled = false;
     async function ensureCatalog() {
@@ -411,7 +441,7 @@ export default function MainPage() {
         const res = await rpc.request.getCityNames();
         if (!cancelled) setAllNames(Array.isArray(res.names) ? res.names : []);
       } catch {
-        /* background, ignore */
+        /* background */
       }
     }
     void ensureCatalog();
@@ -420,11 +450,11 @@ export default function MainPage() {
     };
   }, []);
 
+  // ── Persistence helpers ──────────────────────────────────────────────────
+
   const persist = useCallback(async (nextSelected, nextCountdown) => {
-    const rpc = electroview?.rpc;
-    if (!rpc) return;
     try {
-      await rpc.request.updateNotificationPrefs({
+      await electroview?.rpc.request.updateNotificationPrefs({
         selectedCities: nextSelected,
         countdownEnabled: nextCountdown,
       });
@@ -436,23 +466,15 @@ export default function MainPage() {
   const scheduleSave = useCallback(
     (nextSelected, nextCountdown) => {
       clearTimeout(saveTimer.current);
-      saveTimer.current = setTimeout(
-        () => void persist(nextSelected, nextCountdown),
-        SAVE_DEBOUNCE,
-      );
+      saveTimer.current = setTimeout(() => void persist(nextSelected, nextCountdown), SAVE_DEBOUNCE);
     },
     [persist],
   );
 
   const persistAudio = useCallback(async (newsFlash, realAlert) => {
-    const rpc = electroview?.rpc;
-    if (!rpc) return;
     try {
-      await rpc.request.updateAudioPrefs({
-        slots: {
-          newsFlash: { soundId: newsFlash },
-          realAlert: { soundId: realAlert },
-        },
+      await electroview?.rpc.request.updateAudioPrefs({
+        slots: { newsFlash: { soundId: newsFlash }, realAlert: { soundId: realAlert } },
       });
     } catch {
       /* ignore */
@@ -462,10 +484,7 @@ export default function MainPage() {
   const scheduleAudioSave = useCallback(
     (newsFlash, realAlert) => {
       clearTimeout(audioSaveTimer.current);
-      audioSaveTimer.current = setTimeout(
-        () => void persistAudio(newsFlash, realAlert),
-        SAVE_DEBOUNCE,
-      );
+      audioSaveTimer.current = setTimeout(() => void persistAudio(newsFlash, realAlert), SAVE_DEBOUNCE);
     },
     [persistAudio],
   );
@@ -478,13 +497,13 @@ export default function MainPage() {
     [],
   );
 
+  // ── City filter ──────────────────────────────────────────────────────────
+
   const suggestions = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
     const set = new Set(selected);
-    return allNames
-      .filter((n) => !set.has(n) && n.toLowerCase().includes(q))
-      .slice(0, 12);
+    return allNames.filter((n) => !set.has(n) && n.toLowerCase().includes(q)).slice(0, 12);
   }, [allNames, query, selected]);
 
   function addCity(name) {
@@ -508,6 +527,8 @@ export default function MainPage() {
     scheduleSave(selected, checked);
   }
 
+  // ── Audio slot changes ───────────────────────────────────────────────────
+
   function onNewsFlashSoundChange(id) {
     setNewsFlashSoundId(id);
     scheduleAudioSave(id, realAlertSoundId);
@@ -522,6 +543,8 @@ export default function MainPage() {
     setSounds((prev) => [...prev, sound]);
   }
 
+  // ── Render ───────────────────────────────────────────────────────────────
+
   return (
     <div
       className="h-screen bg-[oklch(0.09_0_0)] text-white flex flex-col overflow-hidden"
@@ -530,8 +553,7 @@ export default function MainPage() {
       <div
         className="pointer-events-none fixed inset-0 opacity-[0.03]"
         style={{
-          backgroundImage:
-            'linear-gradient(white 1px, transparent 1px), linear-gradient(90deg, white 1px, transparent 1px)',
+          backgroundImage: 'linear-gradient(white 1px, transparent 1px), linear-gradient(90deg, white 1px, transparent 1px)',
           backgroundSize: '40px 40px',
         }}
       />
@@ -540,17 +562,11 @@ export default function MainPage() {
         style={{ background: RED, opacity: 0.08 }}
       />
 
-      <header
-        className="relative z-10 border-b border-white/6 px-6 py-5 lg:px-10"
-        dir="ltr"
-      >
+      <header className="relative z-10 border-b border-white/6 px-6 py-5 lg:px-10" dir="ltr">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="relative flex h-10 w-10 shrink-0 items-center justify-center">
-              <span
-                className="absolute inset-0 rounded-full animate-ping"
-                style={{ background: RED, opacity: 0.2 }}
-              />
+              <span className="absolute inset-0 rounded-full animate-ping" style={{ background: RED, opacity: 0.2 }} />
               <img
                 src={iconUrl}
                 alt=""
@@ -566,35 +582,18 @@ export default function MainPage() {
             <Label htmlFor="language-switch" className="text-xs text-white/50">
               {t('app.language')}
             </Label>
-            <Select
-              value={i18n.language}
-              onValueChange={(value) => void i18n.changeLanguage(value)}
-            >
+            <Select value={i18n.language} onValueChange={(value) => void i18n.changeLanguage(value)}>
               <SelectTrigger
                 id="language-switch"
                 className="w-[120px] border-white/15 bg-black/40 text-sm text-white [&>svg]:text-white/50"
               >
-                <SelectValue>
-                  {i18n.language === 'he'
-                    ? t('app.languages.he')
-                    : t('app.languages.en')}
-                </SelectValue>
+                <SelectValue>{i18n.language === 'he' ? t('app.languages.he') : t('app.languages.en')}</SelectValue>
               </SelectTrigger>
-              <SelectContent
-                className="border-white/10 bg-[oklch(0.15_0_0)] text-white"
-                position="popper"
-                sideOffset={4}
-              >
-                <SelectItem
-                  value="en"
-                  className="text-white/90 focus:bg-white/10 focus:text-white data-[state=checked]:text-white"
-                >
+              <SelectContent className="border-white/10 bg-[oklch(0.15_0_0)] text-white" position="popper" sideOffset={4}>
+                <SelectItem value="en" className="text-white/90 focus:bg-white/10 focus:text-white data-[state=checked]:text-white">
                   {t('app.languages.en')}
                 </SelectItem>
-                <SelectItem
-                  value="he"
-                  className="text-white/90 focus:bg-white/10 focus:text-white data-[state=checked]:text-white"
-                >
+                <SelectItem value="he" className="text-white/90 focus:bg-white/10 focus:text-white data-[state=checked]:text-white">
                   {t('app.languages.he')}
                 </SelectItem>
               </SelectContent>
@@ -605,6 +604,7 @@ export default function MainPage() {
 
       <main className="relative z-10 flex-1 overflow-y-auto px-6 py-10 lg:px-10">
         <div className="mx-auto max-w-2xl space-y-8">
+          {/* Section heading */}
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
@@ -613,15 +613,12 @@ export default function MainPage() {
           >
             <div className="flex items-center gap-2 text-white/90">
               <Bell className="h-5 w-5" style={{ color: RED }} />
-              <h2 className="text-xl font-semibold tracking-tight">
-                {t('main.notifications')}
-              </h2>
+              <h2 className="text-xl font-semibold tracking-tight">{t('main.notifications')}</h2>
             </div>
-            <p className="max-w-xl text-sm leading-relaxed text-white/45">
-              {t('main.notificationsDesc')}
-            </p>
+            <p className="max-w-xl text-sm leading-relaxed text-white/45">{t('main.notificationsDesc')}</p>
           </motion.div>
 
+          {/* Cities card */}
           <motion.div
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
@@ -634,12 +631,8 @@ export default function MainPage() {
                     <MapPin className="h-5 w-5 text-white/70" />
                   </div>
                   <div className="min-w-0 flex-1 space-y-1">
-                    <CardTitle className="text-base text-white">
-                      {t('main.cities')}
-                    </CardTitle>
-                    <CardDescription className="text-white/40">
-                      {t('main.citiesDesc')}
-                    </CardDescription>
+                    <CardTitle className="text-base text-white">{t('main.cities')}</CardTitle>
+                    <CardDescription className="text-white/40">{t('main.citiesDesc')}</CardDescription>
                   </div>
                 </div>
               </CardHeader>
@@ -653,10 +646,7 @@ export default function MainPage() {
                 ) : (
                   <>
                     <div className="space-y-2">
-                      <Label
-                        className="text-xs text-white/45"
-                        htmlFor="city-search"
-                      >
+                      <Label className="text-xs text-white/45" htmlFor="city-search">
                         {t('main.addCities')}
                       </Label>
                       <div className="relative">
@@ -669,9 +659,7 @@ export default function MainPage() {
                             setShowSuggestions(true);
                           }}
                           onFocus={() => setShowSuggestions(true)}
-                          onBlur={() =>
-                            setTimeout(() => setShowSuggestions(false), 150)
-                          }
+                          onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
                           placeholder={t('main.searchPlaceholder')}
                           autoComplete="off"
                           className="h-11 border-white/[0.1] bg-black/25 pl-10 text-white placeholder:text-white/25"
@@ -713,20 +701,13 @@ export default function MainPage() {
                                 exit={{ opacity: 0, scale: 0.8 }}
                                 transition={{ duration: 0.2 }}
                               >
-                                <Badge
-                                  variant="secondary"
-                                  className="border-white/10 bg-white/[0.06] pr-1 text-white/90"
-                                >
-                                  <span className="max-w-[200px] truncate">
-                                    {name}
-                                  </span>
+                                <Badge variant="secondary" className="border-white/10 bg-white/[0.06] pr-1 text-white/90">
+                                  <span className="max-w-[200px] truncate">{name}</span>
                                   <button
                                     type="button"
                                     className="ml-1 rounded-full p-0.5 text-white/45 hover:bg-white/10 hover:text-white transition-colors"
                                     onClick={() => removeCity(name)}
-                                    aria-label={t('main.removeCity', {
-                                      city: name,
-                                    })}
+                                    aria-label={t('main.removeCity', { city: name })}
                                   >
                                     <X className="h-3 w-3" />
                                   </button>
@@ -740,54 +721,39 @@ export default function MainPage() {
 
                     <div className="flex flex-col gap-3 rounded-xl border border-white/[0.06] bg-black/20 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
                       <div className="space-y-1">
-                        <p className="text-sm font-medium text-white/90">
-                          {t('main.countdown.title')}
-                        </p>
-                        <p className="text-xs text-white/38">
-                          {t('main.countdown.description')}
-                        </p>
+                        <p className="text-sm font-medium text-white/90">{t('main.countdown.title')}</p>
+                        <p className="text-xs text-white/38">{t('main.countdown.description')}</p>
                       </div>
-                      <Switch
-                        checked={countdownEnabled}
-                        onCheckedChange={onCountdownChange}
-                      />
+                      <Switch checked={countdownEnabled} onCheckedChange={onCountdownChange} />
                     </div>
 
-                    {allNames.length === 0 && (
-                      <p className="text-xs text-white/35">
-                        {t('main.catalogHint')}
-                      </p>
-                    )}
+                    {allNames.length === 0 && <p className="text-xs text-white/35">{t('main.catalogHint')}</p>}
                   </>
                 )}
               </CardContent>
             </Card>
           </motion.div>
 
-          {/* Audio settings card */}
+          {/* Audio card */}
           <motion.div
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45, delay: 0.1, ease: 'easeOut' }}
           >
-            <Card className="border-white/[0.08] bg-white/[0.03] text-white ring-white/10">
+            <Card className="border-white/[0.08] bg-white/[0.03] text-white ring-white/10 overflow-visible">
               <CardHeader className="border-b border-white/[0.06] pb-4">
                 <div className="flex items-start gap-3">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-white/[0.1] bg-white/[0.04]">
                     <Volume2 className="h-5 w-5 text-white/70" />
                   </div>
                   <div className="min-w-0 flex-1 space-y-1">
-                    <CardTitle className="text-base text-white">
-                      {t('main.sound.title')}
-                    </CardTitle>
-                    <CardDescription className="text-white/40">
-                      {t('main.sound.description')}
-                    </CardDescription>
+                    <CardTitle className="text-base text-white">{t('main.sound.title')}</CardTitle>
+                    <CardDescription className="text-white/40">{t('main.sound.description')}</CardDescription>
                   </div>
                 </div>
               </CardHeader>
 
-              <CardContent className="space-y-5 pt-5">
+              <CardContent className="space-y-5 pt-5 overflow-visible">
                 {loading ? (
                   <div className="flex items-center gap-2 text-sm text-white/50">
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -809,9 +775,7 @@ export default function MainPage() {
                       onChange={onRealAlertSoundChange}
                       onAddCustom={() => setAddDialogOpen(true)}
                     />
-                    {sounds.length === 0 && (
-                      <p className="text-xs text-white/35">{t('main.sound.noSoundsHint')}</p>
-                    )}
+                    {sounds.length === 0 && <p className="text-xs text-white/35">{t('main.sound.noSoundsHint')}</p>}
                   </div>
                 )}
               </CardContent>
@@ -822,11 +786,7 @@ export default function MainPage() {
 
       <AnimatePresence>
         {addDialogOpen && (
-          <AddCustomSoundDialog
-            open={addDialogOpen}
-            onClose={() => setAddDialogOpen(false)}
-            onAdded={onCustomSoundAdded}
-          />
+          <AddCustomSoundDialog open={addDialogOpen} onClose={() => setAddDialogOpen(false)} onAdded={onCustomSoundAdded} />
         )}
       </AnimatePresence>
     </div>

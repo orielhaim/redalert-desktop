@@ -1,6 +1,6 @@
 {
 	"name": "redalert",
-	"version": "0.1.2",
+	"version": "0.2.0",
 	"description": "RedAlert",
 	"scripts": {
 		"start": "vite build && electrobun dev",
