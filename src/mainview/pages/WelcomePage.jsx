@@ -5,6 +5,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Button } from '../components/ui/button';
 import { ExternalLink, Key, ShieldCheck, LayoutDashboard, Loader2, AlertCircle } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { electroview } from '../lib/ipc';
 import iconUrl from '../assets/logo.png';
 
@@ -14,27 +15,31 @@ const STEPS = [
   {
     number: '01',
     icon: ShieldCheck,
-    title: 'Request Access',
-    description: 'Visit the RedAlert portal and request access to the official API program.',
-    action: { label: 'redalert.orielhaim.com', href: 'https://redalert.orielhaim.com' },
+    titleKey: 'welcome.steps.requestAccess.title',
+    descriptionKey: 'welcome.steps.requestAccess.description',
+    action: {
+      labelKey: 'welcome.steps.requestAccess.actionLabel',
+      href: 'https://redalert.orielhaim.com',
+    },
   },
   {
     number: '02',
     icon: LayoutDashboard,
-    title: 'Create an API Key',
-    description: 'Log in to the dashboard and generate a personal API key for your installation.',
+    titleKey: 'welcome.steps.createKey.title',
+    descriptionKey: 'welcome.steps.createKey.description',
   },
   {
     number: '03',
     icon: Key,
-    title: 'Enter Your Key',
-    description: 'Paste your API key below to activate real-time alert reception on this device.',
+    titleKey: 'welcome.steps.enterKey.title',
+    descriptionKey: 'welcome.steps.enterKey.description',
     isInput: true,
   },
 ];
 
 function StepCard({ step, apiKey, setApiKey, loading, error, onSubmit }) {
   const Icon = step.icon;
+  const { t } = useTranslation();
 
   return (
     <div className="flex gap-4 rounded-xl border border-white/[0.06] bg-white/[0.025] hover:bg-white/[0.04] transition-colors p-5">
@@ -49,8 +54,12 @@ function StepCard({ step, apiKey, setApiKey, loading, error, onSubmit }) {
       </div>
 
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-semibold text-white/90 mb-0.5">{step.title}</p>
-        <p className="text-xs text-white/38 leading-relaxed mb-3">{step.description}</p>
+        <p className="text-sm font-semibold text-white/90 mb-0.5">
+          {t(step.titleKey)}
+        </p>
+        <p className="text-xs text-white/38 leading-relaxed mb-3">
+          {t(step.descriptionKey)}
+        </p>
 
         {step.action && (
           <a
@@ -60,14 +69,16 @@ function StepCard({ step, apiKey, setApiKey, loading, error, onSubmit }) {
             className="inline-flex items-center gap-1.5 text-xs font-medium text-red-500 transition-colors hover:text-red-400"
           >
             <ExternalLink className="w-3 h-3" />
-            {step.action.label}
+            {t(step.action.labelKey)}
           </a>
         )}
 
         {step.isInput && (
           <form onSubmit={onSubmit} className="space-y-3 mt-1">
             <div className="space-y-1.5">
-              <Label className="text-xs text-white/38" htmlFor="apikey">API Key</Label>
+              <Label className="text-xs text-white/38" htmlFor="apikey">
+                {t('welcome.steps.enterKey.label')}
+              </Label>
               <Input
                 id="apikey"
                 value={apiKey}
@@ -108,10 +119,10 @@ function StepCard({ step, apiKey, setApiKey, loading, error, onSubmit }) {
               {loading ? (
                 <span className="flex items-center gap-2">
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  Verifying…
+                  {t('welcome.steps.enterKey.verifying')}
                 </span>
               ) : (
-                'Activate Alerts'
+                t('welcome.steps.enterKey.submit')
               )}
             </Button>
           </form>
@@ -122,6 +133,7 @@ function StepCard({ step, apiKey, setApiKey, loading, error, onSubmit }) {
 }
 
 export default function WelcomePage() {
+  const { t } = useTranslation();
   const [apiKey, setApiKey] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -138,10 +150,10 @@ export default function WelcomePage() {
       if (result.ok) {
         navigate('/main');
       } else {
-        setError(result.error ?? 'Verification failed.');
+        setError(result.error ?? t('welcome.errors.verificationFailed'));
       }
     } catch {
-      setError('Could not communicate with the app. Try restarting.');
+      setError(t('welcome.errors.commsFailure'));
     } finally {
       setLoading(false);
     }
@@ -171,16 +183,20 @@ export default function WelcomePage() {
               <span className="absolute inset-0 rounded-full animate-ping" style={{ background: RED, opacity: 0.25 }} />
               <img src={iconUrl} alt="" className="relative w-9 h-9 rounded-full object-cover" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
             </div>
-            <span className="text-xs font-semibold tracking-[0.2em] text-white/35 uppercase">RedAlert Desktop</span>
+            <span className="text-xs font-semibold tracking-[0.2em] text-white/35 uppercase">
+              {t('app.name')}
+            </span>
           </div>
 
           <h1 className="text-[2.75rem] font-bold tracking-tight leading-[1.08] text-white mb-6">
-            Official <span style={{ color: RED }}>Red Alert</span>
-            <br />Desktop Client
+            {t('welcome.official')}
+            <span style={{ color: RED }}> {t('welcome.redAlert')}</span>
+            <br />
+            {t('welcome.desktopClient')}
           </h1>
 
           <p className="text-sm text-white/45 leading-relaxed max-w-[300px]">
-            Receive life-critical rocket and missile alerts directly on your computer - the moment they are issued.
+            {t('welcome.description')}
           </p>
         </motion.div>
       </div>
@@ -191,7 +207,9 @@ export default function WelcomePage() {
             <span className="absolute inset-0 rounded-full animate-ping" style={{ background: RED, opacity: 0.25 }} />
             <img src={iconUrl} alt="" className="relative w-8 h-8 rounded-full object-cover" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
           </div>
-          <span className="text-xs font-semibold tracking-[0.2em] text-white/35 uppercase">RedAlert Desktop</span>
+          <span className="text-xs font-semibold tracking-[0.2em] text-white/35 uppercase">
+            {t('app.name')}
+          </span>
         </div>
 
         <motion.div
@@ -201,8 +219,8 @@ export default function WelcomePage() {
           className="w-full max-w-md"
         >
           <div className="mb-8">
-            <h2 className="text-2xl font-bold text-white mb-2">Connect Your Account</h2>
-            <p className="text-sm text-white/40">Follow the steps below to activate real-time alerts on this device.</p>
+          <h2 className="text-2xl font-bold text-white mb-2">{t('welcome.title')}</h2>
+          <p className="text-sm text-white/40">{t('welcome.subtitle')}</p>
           </div>
 
           <div className="space-y-1.5">

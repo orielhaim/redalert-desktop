@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import WelcomePage from './pages/WelcomePage';
 import MainPage from './pages/MainPage';
 import { electroview } from './lib/ipc';
@@ -28,6 +29,11 @@ function AuthGate() {
 }
 
 export default function App() {
+  const { t } = useTranslation();
+  useEffect(() => {
+    document.title = t('app.name');
+  }, [t]);
+
   return (
     <BrowserRouter>
       <Routes>

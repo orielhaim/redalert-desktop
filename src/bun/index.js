@@ -10,7 +10,8 @@ const SECRETS_SERVICE = 'com.redalert.desktop';
 const SECRETS_KEY_NAME = 'api-key';
 const DEV_SERVER_PORT = 5173;
 const DEV_SERVER_URL = `http://localhost:${DEV_SERVER_PORT}`;
-const TRAY_IMAGE = 'views://mainview/assets/logo.png';
+const TRAY_IMAGE = 'views://mainview/assets/icon_16x16.png';
+
 
 let mainWindow = null;
 

@@ -94,6 +94,7 @@ const Switch = forwardRef<
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
         onPointerLeave={handlePointerUp}
+        dir="ltr"
         className={cn(
           "relative inline-flex shrink-0 cursor-pointer items-center rounded-full",
           "outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",

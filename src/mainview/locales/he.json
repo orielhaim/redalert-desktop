@@ -1,0 +1,98 @@
+{
+  "app": {
+    "name": "RedAlert Desktop",
+    "language": "שפה",
+    "languages": {
+      "en": "English",
+      "he": "עברית"
+    }
+  },
+  "welcome": {
+    "title": "חבר את החשבון שלך",
+    "subtitle": "עקוב אחרי השלבים למטה כדי להפעיל התראות בזמן אמת במכשיר הזה.",
+    "official": "רשמי",
+    "redAlert": "Red Alert",
+    "desktopClient": "לקוח שולחן עבודה",
+    "description": "קבלו התראות רקטות וטילים קריטיות לחיים ישירות על המחשב שלכם - ברגע שהן מופצות.",
+    "steps": {
+      "requestAccess": {
+        "title": "בקש גישה",
+        "description": "היכנס לפורטל RedAlert ובקש גישה לתוכנית ה-API הרשמית.",
+        "actionLabel": "redalert.orielhaim.com"
+      },
+      "createKey": {
+        "title": "צור מפתח API",
+        "description": "היכנס לדשבורד וצור מפתח API אישי להתקנה שלך."
+      },
+      "enterKey": {
+        "title": "הזן את המפתח",
+        "description": "הדבק את מפתח ה-API למטה כדי להפעיל קבלת התראות בזמן אמת במכשיר הזה.",
+        "label": "מפתח API",
+        "submit": "הפעל התראות",
+        "verifying": "מאמת…"
+      }
+    },
+    "errors": {
+      "commsFailure": "לא ניתן לתקשר עם האפליקציה. נסה להפעיל מחדש.",
+      "verificationFailed": "האימות נכשל."
+    }
+  },
+  "main": {
+    "notifications": "התראות",
+    "notificationsDesc": "בחר אילו ערים יציגו התראות במכשיר הזה. השאר את הרשימה ריקה כדי לקבל את כל הערים. הספירה לאחור משתמשת בקטלוג הערים שהורדת.",
+    "cities": "ערים",
+    "citiesDesc": "חפש והוסף ערים. בחירה ריקה = כל הערים.",
+    "addCities": "הוסף ערים",
+    "searchPlaceholder": "הקלד לחיפוש…",
+    "noFilter": "אין סינון - כל הערים בכל אירוע יוצגו.",
+    "showingAlerts": "מציג התראות עבור {{count}} עיר:",
+    "showingAlerts_plural": "מציג התראות עבור {{count}} ערים:",
+    "loading": "טוען…",
+    "removeCity": "הסר את {{city}}",
+    "countdown": {
+      "title": "ספירה לאחור למקלט",
+      "description": "הצג טיימרים של זמן-למקלט לצד שמות ערים בהתראות."
+    },
+    "catalogHint": "שמות ערים יופיעו לאחר סיום הורדת הקטלוג.",
+    "saving": "שומר…",
+    "saved": "נשמר",
+    "saveError": "לא ניתן לשמור",
+    "sound": {
+      "title": "צלילי התראה",
+      "description": "בחר אילו צלילים יישמעו כשמגיעות התראות.",
+      "newsFlash": "צליל אזהרה מוקדמת",
+      "realAlert": "צליל טילים ואחרים",
+      "disabled": "כבוי",
+      "preview": "תצוגה מקדימה",
+      "stopPreview": "עצור",
+      "addCustom": "הוסף מותאם…",
+      "addCustomTitle": "הוסף צליל מותאם",
+      "addCustomNameLabel": "שם תצוגה",
+      "addCustomNamePlaceholder": "לדוגמה: הסירנה שלי",
+      "addCustomFileLabel": "קובץ צליל",
+      "addCustomFileButton": "בחר קובץ…",
+      "addCustomNoFile": "לא נבחר קובץ",
+      "addCustomConfirm": "הוסף",
+      "addCustomCancel": "ביטול",
+      "addCustomError": "לא ניתן להוסיף צליל.",
+      "noSoundsHint": "הוסף קבצי שמע ועדכן את sounds.json בתיקיית alert-sounds.",
+      "selectPlaceholder": "בחר צליל…"
+    }
+  },
+  "alertPanel": {
+    "dismiss": "סגור",
+    "ended": "הסתיים",
+    "secondsShort": "שנ׳",
+    "noAlerts": "אין התראות פעילות.",
+    "dragToMove": "גרור להזזה",
+    "close": "סגור התראות",
+    "newsFlashTitle": "אזהרת מוקדם",
+    "ending": "הסתיימה",
+    "endingDefault": "סוף ההתראה",
+    "typeLabel": {
+      "missiles": "התראת טילים",
+      "newsFlash": "אזהרת מוקדם",
+      "default": "התראת {{type}}"
+    }
+  }
+}

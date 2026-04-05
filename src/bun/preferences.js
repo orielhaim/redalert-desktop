@@ -8,9 +8,13 @@ const DEFAULTS = {
     selectedCities: [],
     countdownEnabled: true,
   },
-  // Future sections go here:
-  // appearance: { theme: 'system' },
-  // audio: { soundEnabled: true, volume: 0.8 },
+  audio: {
+    slots: {
+      newsFlash: { soundId: 'disabled' },
+      realAlert: { soundId: 'disabled' },
+    },
+    customSounds: [],
+  },
 };
 
 function deepMergeDefaults(defaults, partial) {
@@ -22,9 +26,18 @@ function deepMergeDefaults(defaults, partial) {
     if (def && typeof def === 'object' && !Array.isArray(def)) {
       result[key] = deepMergeDefaults(def, val);
     } else if (Array.isArray(def)) {
-      result[key] = Array.isArray(val)
-        ? [...new Set(val.filter((x) => typeof x === 'string').map((s) => s.trim()).filter(Boolean))]
-        : [...def];
+      if (!Array.isArray(val)) {
+        result[key] = [...def];
+      } else {
+        const hasObjectItems = val.some((x) => x !== null && typeof x === 'object');
+        if (hasObjectItems) {
+          // Object arrays (e.g. customSounds): preserve as-is
+          result[key] = val;
+        } else {
+          // String arrays: dedupe and sanitize
+          result[key] = [...new Set(val.filter((x) => typeof x === 'string').map((s) => s.trim()).filter(Boolean))];
+        }
+      }
     } else if (typeof def === 'boolean') {
       result[key] = typeof val === 'boolean' ? val : def;
     } else if (typeof def === 'number') {

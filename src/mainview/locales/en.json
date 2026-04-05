@@ -1,0 +1,98 @@
+{
+  "app": {
+    "name": "RedAlert Desktop",
+    "language": "Language",
+    "languages": {
+      "en": "English",
+      "he": "עברית"
+    }
+  },
+  "welcome": {
+    "title": "Connect Your Account",
+    "subtitle": "Follow the steps below to activate real-time alerts on this device.",
+    "official": "Official",
+    "redAlert": "Red Alert",
+    "desktopClient": "Desktop Client",
+    "description": "Receive life-critical rocket and missile alerts directly on your computer - the moment they are issued.",
+    "steps": {
+      "requestAccess": {
+        "title": "Request Access",
+        "description": "Visit the RedAlert portal and request access to the official API program.",
+        "actionLabel": "redalert.orielhaim.com"
+      },
+      "createKey": {
+        "title": "Create an API Key",
+        "description": "Log in to the dashboard and generate a personal API key for your installation."
+      },
+      "enterKey": {
+        "title": "Enter Your Key",
+        "description": "Paste your API key below to activate real-time alert reception on this device.",
+        "label": "API Key",
+        "submit": "Activate Alerts",
+        "verifying": "Verifying…"
+      }
+    },
+    "errors": {
+      "commsFailure": "Could not communicate with the app. Try restarting.",
+      "verificationFailed": "Verification failed."
+    }
+  },
+  "main": {
+    "notifications": "Notifications",
+    "notificationsDesc": "Choose which cities surface alerts on this device. Leave the list empty to receive all cities. Countdowns use your downloaded city catalog.",
+    "cities": "Cities",
+    "citiesDesc": "Search and add cities. Empty selection means all cities.",
+    "addCities": "Add cities",
+    "searchPlaceholder": "Type to search…",
+    "noFilter": "No filter - all cities in each event will appear.",
+    "showingAlerts": "Showing alerts for {{count}} city:",
+    "showingAlerts_plural": "Showing alerts for {{count}} cities:",
+    "loading": "Loading…",
+    "removeCity": "Remove {{city}}",
+    "countdown": {
+      "title": "Shelter countdown",
+      "description": "Show time-to-shelter timers alongside city names in alerts."
+    },
+    "catalogHint": "City names will appear after the catalog finishes downloading.",
+    "saving": "Saving…",
+    "saved": "Saved",
+    "saveError": "Could not save",
+    "sound": {
+      "title": "Alert Sounds",
+      "description": "Choose which sounds play when alerts are received.",
+      "newsFlash": "Early warning sound",
+      "realAlert": "Missile & other alerts sound",
+      "disabled": "Disabled",
+      "preview": "Preview",
+      "stopPreview": "Stop",
+      "addCustom": "Add custom…",
+      "addCustomTitle": "Add Custom Sound",
+      "addCustomNameLabel": "Display name",
+      "addCustomNamePlaceholder": "e.g. My Siren",
+      "addCustomFileLabel": "Sound file",
+      "addCustomFileButton": "Choose file…",
+      "addCustomNoFile": "No file selected",
+      "addCustomConfirm": "Add",
+      "addCustomCancel": "Cancel",
+      "addCustomError": "Could not add sound.",
+      "noSoundsHint": "Place audio files and update sounds.json in the alert-sounds folder.",
+      "selectPlaceholder": "Choose a sound…"
+    }
+  },
+  "alertPanel": {
+    "dismiss": "Dismiss",
+    "ended": "Ended",
+    "secondsShort": "sec",
+    "noAlerts": "No active alerts.",
+    "dragToMove": "Drag to move",
+    "close": "Close alerts",
+    "newsFlashTitle": "Early warning",
+    "ending": "All clear",
+    "endingDefault": "End of alert",
+    "typeLabel": {
+      "missiles": "Missile alert",
+      "newsFlash": "Early warning",
+      "default": "{{type}} alert"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "sounds": [{
+    "id": "siren1",
+    "name": "Siren 1",
+    "url": "siren1.mp3"
+  }]
+}

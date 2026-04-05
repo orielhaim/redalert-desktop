@@ -20,7 +20,7 @@ export function startSocket(apiKey) {
     return;
   }
 
-  socket = io('https://redalert.orielhaim.com/test', {
+  socket = io('https://redalert.orielhaim.com', {
     auth: { apiKey },
     reconnectionAttempts: Infinity,
     reconnectionDelay: 2_000,
@@ -53,3 +53,7 @@ export function stopSocket() {
   socket?.disconnect();
   socket = null;
 }
+
+setTimeout(() => {
+  dispatch({ kind: 'missiles', alert: { cities: ['אילת'], title: 'Test', instructions: 'Test' } });
+}, 5000);

@@ -1,6 +1,7 @@
 import { BrowserView, BrowserWindow, Screen, Updater } from 'electrobun/bun';
 import { getCountdown } from './cities-catalog.js';
 import { filterCities, readPreferences } from './preferences.js';
+import { resolveSoundUrl } from './audio-sounds.js';
 
 const DEV_SERVER_PORT = 5173;
 const DEV_SERVER_ORIGIN = `http://localhost:${DEV_SERVER_PORT}`;
@@ -8,6 +9,7 @@ const PANEL_WIDTH = 384;
 const MARGIN = 16;
 const MAX_HEIGHT = 720;
 const ENDING_TTL = 30_000;
+const EXPIRED_GRACE = 30_000; // ms after countdown hits 0 before removing city
 
 let prefs = { notifications: { selectedCities: [], countdownEnabled: true } };
 let win = null;
@@ -15,11 +17,14 @@ let ready = false;
 let state = freshState();
 let ticker = null;
 
+// Playback state machine: 'idle' | 'playingNewsFlash' | 'playingRealAlert'
+let audioStatus = 'idle';
+
 function freshState() {
   return {
     newsFlash: { title: '', instructions: '', cities: [] },
-    typed: {}, // keyed by type: { title, instructions, cities: { [name]: { remaining, expired } } }
-    ending: { title: '', instructions: '', cities: [] }, // [{ name, removeAt }]
+    typed: {},
+    ending: { title: '', instructions: '', cities: [] },
   };
 }
 
@@ -94,7 +99,12 @@ function mergeAlert(alert) {
     removeFromNewsFlash(city);
     const raw = countdown ? getCountdown(city) : null;
     const initial = typeof raw === 'number' && raw > 0 ? Math.floor(raw) : 0;
-    bucket.cities[city] = { remaining: initial, expired: initial <= 0 };
+    const expired = countdown && initial <= 0;
+    bucket.cities[city] = {
+      remaining: initial,
+      expired,
+      expiredAt: expired ? Date.now() : null,
+    };
   }
 }
 
@@ -123,9 +133,20 @@ function tick() {
           if (entry.remaining <= 0) {
             entry.remaining = 0;
             entry.expired = true;
+            entry.expiredAt = now;
           }
         }
       }
+    }
+
+    // Remove cities whose countdown expired and grace period passed
+    for (const [key, bucket] of Object.entries(state.typed)) {
+      for (const [cityName, entry] of Object.entries(bucket.cities)) {
+        if (entry.expired && entry.expiredAt && now - entry.expiredAt > EXPIRED_GRACE) {
+          delete bucket.cities[cityName];
+        }
+      }
+      if (Object.keys(bucket.cities).length === 0) delete state.typed[key];
     }
   }
 
@@ -180,8 +201,13 @@ function computeFrame(height) {
 
 function resize() {
   if (!win) return;
-  const { x, y, width, height } = computeFrame(estimateHeight());
-  win.setFrame(x, y, width, height);
+  const h = estimateHeight();
+  const { workArea } = Screen.getPrimaryDisplay();
+  const maxH = Math.min(MAX_HEIGHT, Math.max(180, workArea.height - MARGIN * 2));
+  const newHeight = Math.min(Math.max(h, 160), maxH);
+
+  // Only update size, preserve current position
+  win.setSize(PANEL_WIDTH, newHeight);
 }
 
 function sync() {
@@ -224,8 +250,15 @@ export const alertPanelRpc = BrowserView.defineRPC({
         win?.close();
         return { ok: true };
       },
+      alertSoundEnded: () => {
+        onAudioEnded();
+        return { ok: true };
+      },
     },
-    messages: {},
+    messages: {
+      playAlertSound: () => {},
+      stopAlertSound: () => {},
+    },
   },
 });
 
@@ -252,6 +285,7 @@ async function ensureWindow() {
     frame,
     titleBarStyle: 'hidden',
     transparent: true,
+    passthrough: true, // Allow clicks to pass through transparent regions
     rpc: alertPanelRpc,
   });
 
@@ -268,6 +302,7 @@ async function ensureWindow() {
       ready = false;
       stopTicker();
       state = freshState();
+      audioStatus = 'idle';
     }
   });
 
@@ -293,6 +328,72 @@ async function loadPrefs() {
   prefs = await readPreferences();
 }
 
+function sendPlaySound(url, slot) {
+  if (!win || !ready) return;
+  try {
+    win.webview.rpc.send.playAlertSound({ url, slot });
+  } catch (err) {
+    console.error('[audio] Failed to send playAlertSound:', err);
+  }
+}
+
+function sendStopSound() {
+  if (!win || !ready) return;
+  try {
+    win.webview.rpc.send.stopAlertSound({});
+  } catch (err) {
+    console.error('[audio] Failed to send stopAlertSound:', err);
+  }
+}
+
+async function triggerSound(slot) {
+  const soundId = prefs.audio?.slots?.[slot]?.soundId;
+  if (!soundId || soundId === 'disabled') return null;
+  const url = await resolveSoundUrl(soundId);
+  return url ? { soundId, url } : null;
+}
+
+export function onAudioEnded() {
+  audioStatus = 'idle';
+}
+
+async function dispatchAudio(kind) {
+  if (kind === 'end') return;
+
+  const isNewsFlash = kind === 'newsFlash';
+  const slot = isNewsFlash ? 'newsFlash' : 'realAlert';
+
+  if (isNewsFlash) {
+    // Ignore if already playing any sound (duplicate newsFlash or real alert ongoing)
+    if (audioStatus !== 'idle') return;
+
+    const resolved = await triggerSound('newsFlash');
+    if (!resolved) return;
+
+    audioStatus = 'playingNewsFlash';
+    sendPlaySound(resolved.url, slot);
+    return;
+  }
+
+  // Real alert
+  const realSlotId = prefs.audio?.slots?.realAlert?.soundId;
+  if (!realSlotId || realSlotId === 'disabled') return;
+
+  const resolved = await triggerSound('realAlert');
+  if (!resolved) return;
+
+  if (audioStatus === 'playingNewsFlash') {
+    // Preempt: stop newsFlash, play real alert
+    sendStopSound();
+  } else if (audioStatus === 'playingRealAlert') {
+    // Already playing a real alert; don't restart
+    return;
+  }
+
+  audioStatus = 'playingRealAlert';
+  sendPlaySound(resolved.url, slot);
+}
+
 export async function refreshAfterPrefsChange() {
   await loadPrefs();
   if (win && ready) {
@@ -305,13 +406,24 @@ export async function handleAlertDispatch(payload) {
   await loadPrefs();
 
   if (payload.kind === 'batch') {
+    let hasNewsFlash = false;
+    let hasReal = false;
     for (const a of payload.alerts) {
-      if (a && typeof a === 'object') mergeAlert(a);
+      if (!a || typeof a !== 'object') continue;
+      mergeAlert(a);
+      const t = typeof a.type === 'string' ? a.type.trim().toLowerCase() : '';
+      if (t === 'newsflash') hasNewsFlash = true;
+      else if (t) hasReal = true;
     }
+    // Real alerts take priority in a batch
+    if (hasReal) await dispatchAudio('realAlert');
+    else if (hasNewsFlash) await dispatchAudio('newsFlash');
   } else if (payload.kind === 'missiles') {
     mergeAlert({ ...payload.alert, type: 'missiles' });
+    await dispatchAudio('realAlert');
   } else if (payload.kind === 'end') {
     if (payload.alert && typeof payload.alert === 'object') mergeEnd(payload.alert);
+    await dispatchAudio('end');
   }
 
   await present();
